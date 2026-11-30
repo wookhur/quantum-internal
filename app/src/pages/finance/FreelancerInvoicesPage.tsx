@@ -2025,7 +2025,13 @@ export function FreelancerInvoicesPage(
     // 연 관리비가 정해진 컨설턴트는 '회당' 방식 — 미팅 한 건이 한 줄, 금액은 연액 ÷ 횟수.
     const myFee = annualFeeOf(annualFees, effectiveName)
     const perSession: DItem[] = myFee
-      ? sessionFeeLines(mySessions.get(myKey) || [], myFee, carryMonths)
+      ? sessionFeeLines(
+          // 내가 원서·에세이까지 맡은 학생은 관리비에서 뺀다 — 그 학생 몫은 아래
+          // 에세이 라인(총액÷개월수)으로 나가므로, 두 줄이 다 서면 이중청구가 된다.
+          // '미팅 2회 = 1개월분' 쪽(mgmt)에는 이 제외가 있었는데 '회당' 쪽에는
+          // 빠져 있어서, 연 관리비를 쓰는 컨설턴트만 이중으로 잡히고 있었다.
+          (mySessions.get(myKey) || []).filter(x => !x.studentId || !myEssayStudentIds.has(x.studentId)),
+          myFee, carryMonths)
           .map((l): DItem | null => {
             const key = lineKey('sess-fee', l.id, l.month)
             const state = lineState(key, l.month)
