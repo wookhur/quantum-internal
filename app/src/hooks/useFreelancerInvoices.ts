@@ -559,11 +559,20 @@ function nameTokens(s: string): { ko: string[]; en: string } {
  */
 export function slotCoversLine(slot: InvoiceSlotState | undefined, lineLabel: string): boolean {
   if (!slot?.paid) return false
-  if (!slot.paidKeyless) return false          // 줄 키가 전부를 말한다 — 이름 대조 불필요
   const items = slot.paidItemNames || []
+  // 줄 키를 들고 있는 인보이스는 키가 판단한다. 다만 키에 안 적혔더라도 같은 이름의
+  // 항목이 그 달에 실제로 청구됐으면 덮는다 — 이중청구를 막기 위해서다.
+  // (그 달 전체를 덮지는 않는다. 종전에는 '지급완료 인보이스가 한 장이라도 있으면
+  //  그 사람의 그 달 줄 전체' 를 내려서, 그 인보이스가 담지 않은 줄까지 사라졌다.)
+  if (!slot.paidKeyless) return nameCovered(items, lineLabel, false)
   if (!items.length) return true               // 항목을 못 읽음 → 종전대로 그 달 전체
+  return nameCovered(items, lineLabel, true)
+}
+
+/** 항목명들 중에 이 줄의 사람이 있는가. `loose` 면 이름을 못 뽑았을 때 덮은 것으로 본다. */
+function nameCovered(items: string[], lineLabel: string, loose: boolean): boolean {
   const want = nameTokens(lineLabel)
-  if (!want.ko.length && want.en.length < 4) return true
+  if (!want.ko.length && want.en.length < 4) return loose
   return items.some(it => {
     const got = nameTokens(it)
     if (want.ko.length && got.ko.length) return want.ko.some(k => got.ko.includes(k))
@@ -674,11 +683,11 @@ export function useInvoiceCoverage() {
           const cur = slots.get(slot) || { paid: false }
           if (isPaid) {
             cur.paid = true
-            // 줄 키를 안 들고 있는 지급완료 인보이스만 이름 대조 대상이다
-            if (!((r.covered_incentive_keys as string[]) || []).length) {
-              cur.paidKeyless = true
-              cur.paidItemNames = [...(cur.paidItemNames || []), ...items.map(it => it.name).filter(Boolean)]
-            }
+            // 줄 키가 없는 인보이스가 하나라도 있으면 그 달은 '통째로' 판정한다(옛 건).
+            if (!((r.covered_incentive_keys as string[]) || []).length) cur.paidKeyless = true
+            // 항목명은 키가 있든 없든 모은다. 키에 안 적힌 줄도 '같은 이름이 이미
+            // 청구됐나' 를 보고 이중청구를 막아야 한다.
+            cur.paidItemNames = [...(cur.paidItemNames || []), ...items.map(it => it.name).filter(Boolean)]
           } else {
             // created_at 오름차순이라 뒤에 오는 것이 더 최근 — 그대로 덮는다
             cur.pendingStatus = r.status as InvoiceSlotState['pendingStatus']

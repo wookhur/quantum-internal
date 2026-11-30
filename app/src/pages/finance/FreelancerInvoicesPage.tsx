@@ -33,7 +33,7 @@ import { useIncentivesByInstallment } from '@/hooks/useIncentives'
 import { useServiceIncentiveLines } from '@/hooks/useServiceIncentives'
 import { useAllClawbacks } from '@/hooks/useClawbacks'
 import { useAllEssayPlans, essayLineForMonth } from '@/hooks/useEssayPlans'
-import { useIncentiveStatus, useSetIncentiveReceived, type IncentiveStatus } from '@/hooks/useIncentiveStatus'
+import { useIncentiveStatus, useSetIncentiveReceived, useSetIncentiveWaived, type IncentiveStatus } from '@/hooks/useIncentiveStatus'
 import { usePartnerInvoiceTypes, invoiceTypeOf, accountRegionOf, payeeOf } from '@/hooks/usePartnerInvoiceTypes'
 import { useProfiles, canAccessAccount, canManageInvoiceSettings } from '@/hooks/useProfiles'
 import {
@@ -1975,12 +1975,13 @@ export function FreelancerInvoicesPage(
   // 지급 원장이 이미 아는 것 — '누구의 · 어느 게시판 · 어느 정산월' 이 어떤 상태인지
   const paidCoverage = useInvoiceCoverage()
   const setIncentiveReceived = useSetIncentiveReceived()
+  const setIncentiveWaived = useSetIncentiveWaived()
 
   // who = 이 줄이 누구에 대한 것인지. 한 학생이 여러 달 치로 여러 줄이 되므로,
   // 줄 수와 학생 수는 다르다. 라벨에서 되짚으면 '김은서 (Amy Kim)' 의 괄호와
   // 뒤에 붙는 '(8월분)' 을 가를 수 없어, 만들 때 함께 들고 다닌다.
   type DItem = { id: string; label: string; amount: number; originMonth?: string; received: boolean; sourceDetail?: string; who?: string }
-  const displayItems = useMemo<DItem[]>(() => {
+  const allDisplayItems = useMemo<DItem[]>(() => {
     // 이 파트너의 발행유형이 게시판과 안 맞으면(개인 파트너인데 사업자로 지정 등) 자동청구 숨김
     if (!typeMatchesBoard) return []
     if (isIncentive) {
@@ -2025,21 +2026,32 @@ export function FreelancerInvoicesPage(
     /** 이 게시판·이 사람의 그 달 치가 지급완료 인보이스로 덮이는가 */
     // 근무자 이름으로 찾는다 — 수령인이 아니다. 자동청구 건은 발행한 계정 앞으로
     // 모여 있으므로, 이름이 달라도(이상민·(주)조이에듀케이션) 여기서 맞는다.
-    const coveredByInvoice = (originMonth: string) => {
+    /**
+     * 지급완료 인보이스가 이 줄을 덮는가.
+     *
+     * 종전에는 그 달에 지급완료 인보이스가 한 장이라도 있으면 `.paid` 만 보고
+     * **그 사람의 그 달 줄 전체**를 내렸다. 그래서 그 인보이스가 담지도 않은 줄이
+     * 함께 사라졌다 — 조성현 원서·에세이 10월분이 그렇게 숨었다(그 인보이스의
+     * 항목 35줄은 전부 관리비였다).
+     *
+     * 이제 slotCoversLine 에 맡긴다. 줄 키를 든 인보이스는 키와 항목명으로,
+     * 키가 없는 옛 인보이스만 종전처럼 그 달 통째로 판정한다.
+     */
+    const coveredByInvoice = (originMonth: string, label: string) => {
       const slot = `${boardGroup}:${originMonth}`
-      if (paidCoverage.get(invoicePersonKey(effectiveName))?.get(slot)?.paid === true) return true
+      if (slotCoversLine(paidCoverage.get(invoicePersonKey(effectiveName))?.get(slot), label)) return true
       // 양식 업로드로 법인명만 적힌 건(김지현님↔조이에듀케이션)은 지정해 둔 수령인으로 찾는다
-      return paidCoverage.get(invoicePersonKey(payeeName))?.get(slot)?.paid === true
+      return slotCoversLine(paidCoverage.get(invoicePersonKey(payeeName))?.get(slot), label)
     }
 
-    const lineState = (key: string, originMonth: string) =>
-      paidCoveredKeys.has(key) || coveredByInvoice(originMonth)
+    const lineState = (key: string, originMonth: string, label: string) =>
+      paidCoveredKeys.has(key) || coveredByInvoice(originMonth, label)
         ? 'hide'
         : carryState(incentiveStatus.get(key), issueMonth)
     // 새 번호로 못 찾으면 옛 번호로 찍어 둔 표시를 가져다 쓴다(legacyMgmtReceivedMap 설명 참고)
     const legacyMgmt = legacyMgmtReceivedMap(incentiveStatus)
-    const mgmtState = (key: string, sid: string, month: string, idx: number) => {
-      if (paidCoveredKeys.has(key) || coveredByInvoice(month)) return 'hide'
+    const mgmtState = (key: string, sid: string, month: string, idx: number, label: string) => {
+      if (paidCoveredKeys.has(key) || coveredByInvoice(month, label)) return 'hide'
       const st = incentiveStatus.get(key) || (legacyMgmt.get(`${sid}|${month}`) || [])[idx - 1]
       return carryState(st, issueMonth)
     }
@@ -2061,7 +2073,7 @@ export function FreelancerInvoicesPage(
           myFee, carryMonths)
           .map((l): DItem | null => {
             const key = lineKey('sess-fee', l.id, l.month)
-            const state = lineState(key, l.month)
+            const state = lineState(key, l.month, l.label)
             if (state === 'hide') return null
             // 어느 달 치인지는 칩과 인보이스 항목명이 각각 붙인다 — 라벨에도 넣으면
             // '2회차 (8월분) (8월분 · 2개월 이월)' 처럼 두 번 찍힌다
@@ -2084,7 +2096,7 @@ export function FreelancerInvoicesPage(
         return r.pairs.map((bp): DItem | null => {
           const n = perMonth.get(bp.month) || 1
           const key = lineKey('mgmt', `${r.id}#${bp.idx}`, bp.month)
-          const state = mgmtState(key, r.id, bp.month, bp.idx)
+          const state = mgmtState(key, r.id, bp.month, bp.idx, r.label)
           if (state === 'hide') return null
           // 어느 달 치인지는 칩과 인보이스 항목명이 각각 붙이므로 라벨에 넣지 않는다.
           // 한 달에 미팅이 4회면 같은 달에 짝이 둘 닫히는데, 그 둘은 달만으로는
@@ -2109,12 +2121,12 @@ export function FreelancerInvoicesPage(
         const line = essayLineForMonth(p, om)
         if (!line) return null
         const key = lineKey('essay', p.id, om)
-        const state = lineState(key, om)
-        if (state === 'hide') return null
         const s = studentsByIdEssay.get(p.studentId)
         const who = [p.studentKoreanName, p.studentName].filter(Boolean).join(' ')
           || (s ? studentLabel(s.name, s.koreanName) : '')
           || '학생'
+        const state = lineState(key, om, who)
+        if (state === 'hide') return null
         return { id: key, label: `${who} · 원서에세이 (${line.index}/${line.count}월차)`, who, amount: line.amount, originMonth: om, received: state === 'received' }
       }))
       .filter((x): x is DItem => x !== null)
@@ -2139,7 +2151,7 @@ export function FreelancerInvoicesPage(
         const pairs = pairsClosingInMonth(dates, om)
         pairs.forEach((pair, k) => {
           const key = lineKey('editor', `${sid}#${k + 1}`, om)
-          const state = lineState(key, om)
+          const state = lineState(key, om, who)
           if (state === 'hide') return
           editorLines.push({
             id: key,
@@ -2172,7 +2184,7 @@ export function FreelancerInvoicesPage(
       for (const om of carryMonths) {
         if (startMonth && startMonth > om) continue
         const key = lineKey('coach', a.id, om)
-        const state = lineState(key, om)
+        const state = lineState(key, om, who)
         if (state === 'hide') continue
         mentorLines.push({ id: key, label: `${who} · 학습코칭 (월정액)`, who, amount: COACHING_MONTHLY, originMonth: om, received: state === 'received' })
       }
@@ -2188,15 +2200,31 @@ export function FreelancerInvoicesPage(
       const om = (sess.sessionDate || '').slice(0, 7)
       if (!carryMonths.includes(om)) continue
       const key = lineKey('sess', sess.id, om)
-      const state = lineState(key, om)
-      if (state === 'hide') continue
       const s = studentsById2.get(sess.studentId || asg?.studentId || '')
       const who = s ? studentLabel(s.name, s.koreanName) : '학생'
+      const state = lineState(key, om, who)
+      if (state === 'hide') continue
       mentorLines.push({ id: key, label: `${who} · ${majorTierLabel(mt.tier)} (${sess.sessionDate})`, who, amount: majorTierAmount(mt.tier), originMonth: om, received: state === 'received', sourceDetail: sess.comment })
     }
 
     return [...perSession, ...mgmt, ...essay, ...editorLines, ...mentorLines]
   }, [typeMatchesBoard, isIncentive, isBusinessBoard, linesByPerson, myName, issueMonth, byConsultant, incentiveStatus, paidCoveredKeys, paidCoverage, payeeName, essayPlans, allEditorMeetings, allStudentsForEditor, effectiveName, allMentors, allMentorAssignments, allMentorSessions, annualFees, mySessions])
+
+  /**
+   * '합의로 지급 안 함' 으로 꺼 둔 줄은 청구 목록에서 뺀다.
+   *
+   * 지급완료로 찍어 치우지 않는다 — 돈이 나간 적이 없는데 지급 원장에 지급으로
+   * 남으면 나중에 아무도 사실을 복원할 수 없다. 대신 목록 아래에 따로 보여 주고
+   * 되돌릴 수 있게 둔다.
+   */
+  const waivedItems = useMemo(
+    () => allDisplayItems.filter(d => incentiveStatus.get(d.id)?.waived === true),
+    [allDisplayItems, incentiveStatus],
+  )
+  const displayItems = useMemo(
+    () => allDisplayItems.filter(d => incentiveStatus.get(d.id)?.waived !== true),
+    [allDisplayItems, incentiveStatus],
+  )
 
   // 발행 대상 = 아직 지급완료 안 된 항목
   const issueItems = useMemo(() => displayItems.filter(d => !d.received).map(d => ({
@@ -2276,6 +2304,25 @@ export function FreelancerInvoicesPage(
   const toggleReceived = (id: string, currentlyReceived: boolean) => {
     if (!canToggleReceived) return
     setIncentiveReceived.mutate({ key: id, received: !currentlyReceived, month: issueMonth })
+  }
+
+  /**
+   * '합의로 지급 안 함'.
+   *
+   * 지급완료로 찍어 치우면 안 되는 줄이 있다 — 돈이 나간 적이 없는데 지급 원장에
+   * 지급으로 남으면 나중에 사실을 복원할 수 없고, 왜 안 줬는지도 안 남는다.
+   * 켜 두면 줄을 눌렀을 때 사유를 묻고 제외로 꺼 둔다.
+   */
+  const [waiveMode, setWaiveMode] = useState(false)
+  const waiveLine = (id: string, label: string) => {
+    if (!canToggleReceived) return
+    const reason = window.prompt(`'${label}' 을 합의로 지급하지 않습니다.\n\n사유를 적어 주세요 (목록에 함께 남습니다).`, '')
+    if (reason === null) return
+    setIncentiveWaived.mutate({ key: id, waived: true, reason: reason.trim() })
+  }
+  const unwaiveLine = (id: string) => {
+    if (!canToggleReceived) return
+    setIncentiveWaived.mutate({ key: id, waived: false })
   }
 
   // 밀린 지난 달 치
@@ -2648,8 +2695,22 @@ export function FreelancerInvoicesPage(
                 이월 미지급 {agedItems.length}건{agedOnly ? ' ✕' : ''}
               </button>
             )}
+            {canToggleReceived && (
+              <button
+                type="button"
+                onClick={() => setWaiveMode(v => !v)}
+                title="돈이 나가지 않는 줄을 '합의로 지급 안 함' 으로 뺍니다. 지급완료로 찍는 것과 다릅니다."
+                className={`ml-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${waiveMode ? 'bg-slate-700 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-slate-100'}`}>
+                합의 제외 지정{waiveMode ? ' ✕' : ''}
+              </button>
+            )}
             {!isIncentive && <span className="text-muted-foreground"> · 관리비: 미팅리포트 2회 완료 학생(원서·에세이 신청 학생 제외) · 원서·에세이: 시작월~12월 매월 자동(금액 자동)</span>}
           </div>
+          {waiveMode && (
+            <p className="mb-1.5 rounded border border-slate-300 bg-slate-50 px-2 py-1 text-[11px] text-slate-700">
+              제외할 줄을 누르세요. 사유를 적어 두면 아래 「합의 제외」에 사유와 함께 남고, 언제든 되돌릴 수 있습니다.
+            </p>
+          )}
           {renderedItems.length === 0 ? (
             <p className="text-sm text-muted-foreground">{agedOnly ? '이월된 미지급 건이 없습니다.' : (isIncentive ? '이 달에 정산할(수금 완료) 세일즈 인센티브가 없습니다.' : '이 달에 조건을 충족한 학생이 없습니다. (미팅리포트 2회 업로드 필요)')}</p>
           ) : (
@@ -2673,9 +2734,9 @@ export function FreelancerInvoicesPage(
                       <button
                         key={r.id}
                         type="button"
-                        onClick={() => toggleReceived(r.id, r.received)}
+                        onClick={() => waiveMode ? waiveLine(r.id, r.label) : toggleReceived(r.id, r.received)}
                         disabled={!canToggleReceived}
-                        title={`${r.label}\n${r.sourceDetail || ''}\n${!canToggleReceived ? '지급 여부는 대표·부대표·재무이사만 변경할 수 있습니다' : (r.received ? '지급완료 — 클릭하면 미지급으로 되돌립니다' : '클릭하면 이 달 지급완료로 표시됩니다')}`}
+                        title={`${r.label}\n${r.sourceDetail || ''}\n${!canToggleReceived ? '지급 여부는 대표·부대표·재무이사만 변경할 수 있습니다' : waiveMode ? '클릭하면 합의로 지급 안 함으로 뺍니다' : (r.received ? '지급완료 — 클릭하면 미지급으로 되돌립니다' : '클릭하면 이 달 지급완료로 표시됩니다')}`}
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${canToggleReceived ? 'cursor-pointer' : 'cursor-default'} ${
                           r.received
                             ? 'bg-emerald-500 border-emerald-500 text-white'
@@ -2695,6 +2756,37 @@ export function FreelancerInvoicesPage(
                 </div>
               ))}
             </div>
+          )}
+          {/* 합의로 지급하지 않기로 한 줄 — 지급완료로 찍어 치우지 않고 여기 남긴다.
+              사유와 함께 보이고, 언제든 되돌릴 수 있다. */}
+          {waivedItems.length > 0 && (
+            <details className="mt-1 rounded-md border border-slate-200 bg-slate-50/60 p-2">
+              <summary className="cursor-pointer text-[11px] font-medium text-slate-700">
+                합의 제외 {waivedItems.length}건 — 지급하지 않기로 한 줄
+              </summary>
+              <ul className="mt-1.5 space-y-1">
+                {waivedItems.map(d => (
+                  <li key={d.id} className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                    <span className="line-through">{d.label}</span>
+                    {d.amount > 0 && <span className="line-through tabular-nums">{formatKRW(d.amount)}</span>}
+                    {d.originMonth && <span className="text-slate-400">({monthNum(d.originMonth)}월분)</span>}
+                    {incentiveStatus.get(d.id)?.waivedReason && (
+                      <span className="rounded bg-white px-1.5 py-0.5 text-slate-500">
+                        사유: {incentiveStatus.get(d.id)?.waivedReason}
+                      </span>
+                    )}
+                    {canToggleReceived && (
+                      <button
+                        type="button"
+                        onClick={() => unwaiveLine(d.id)}
+                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-slate-600 hover:bg-slate-100">
+                        되돌리기
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
           {/* 두 게시판의 설명을 같게 둔다 — 종전에는 관리비 쪽에 이월·지급완료 이야기가
               아예 없었고, 줄을 끌 버튼도 없어서 지급을 끝낸 달이 영영 올라왔다. */}
