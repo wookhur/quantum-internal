@@ -115,6 +115,16 @@ interface ItemRow {
   quantity: number
   unitPrice: number
   remark: string
+  /**
+   * 이 줄이 정산하는 미지급 라인 키(`kind:id:발생월`).
+   *
+   * 자동청구로 채워진 줄에만 붙는다. 저장할 때 **살아남은 줄의 키만** 인보이스에
+   * covered 로 적는다 — 종전에는 다이얼로그를 열 때의 줄 목록을 통째로 적어서,
+   * 발행자가 안에서 지운 줄까지 '정산됨' 으로 기록됐다. 그 인보이스가 지급완료되면
+   * 그 줄은 청구도 지급도 안 된 채 목록에서 영영 사라졌다(조성현 원서·에세이
+   * 10·11월분 400만원).
+   */
+  incentiveKey?: string
 }
 
 function emptyItem(): ItemRow {
@@ -280,6 +290,23 @@ export function InvoiceFormDialog({
     // 이름 없는 줄을 조용히 버리면, 넣은 줄이 빠진 채로 제출된 것을 알 수 없다.
     const dropped = items.length - validItems.length
     if (dropped > 0 && !confirm(`이름이 비어 있는 ${dropped}줄은 저장되지 않습니다. 그대로 제출할까요?`)) return
+
+    // 이 인보이스가 실제로 정산하는 줄 = 저장되는 항목에 붙어 있는 키만.
+    // 열 때 받은 목록(coveredIncentiveKeys)을 그대로 쓰면, 안에서 지운 줄까지
+    // 정산된 것으로 적혀 다음 달에 다시 올라오지 않는다.
+    const savedKeys = validItems.map(it => it.incentiveKey).filter((k): k is string => !!k)
+    const openedKeys = coveredIncentiveKeys || []
+    const removedKeys = openedKeys.filter(k => !savedKeys.includes(k))
+    if (removedKeys.length > 0 && !invoice) {
+      const ok = confirm(
+        `자동으로 채워진 줄 중 ${removedKeys.length}줄이 이 인보이스에 없습니다.\n\n` +
+        '그 줄들은 "미지급" 으로 그대로 남아 다음 달 목록에 다시 올라옵니다.\n' +
+        '이번에 정산하려던 줄이면 제출을 취소하고 항목을 다시 넣어 주세요.\n\n' +
+        '그대로 제출할까요?',
+      )
+      if (!ok) return
+    }
+
     setSaving(true)
     try {
       if (invoice) {
@@ -309,7 +336,7 @@ export function InvoiceFormDialog({
           clientEmail: email,
           bankAccount,
           note,
-          coveredIncentiveKeys,
+          coveredIncentiveKeys: savedKeys,
           accountRegion,
           currency,
           overseasBank: accountRegion === 'overseas' ? ovb : undefined,
@@ -2282,6 +2309,8 @@ export function FreelancerInvoicesPage(
               r.sourceDetail || '',
               r.carried ? `${monthNum(r.originMonth)}월 발생 · ${monthsBetween(r.originMonth, issueMonth)}개월 이월(소급)` : '',
             ].filter(Boolean).join(' · '),
+            // 어느 미지급 줄에서 온 항목인지 붙여 둔다 — 저장할 때 이 키만 covered 로 적는다
+            incentiveKey: r.key,
           }))
         : [emptyItem()],
     }
