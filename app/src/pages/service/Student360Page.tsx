@@ -2516,10 +2516,10 @@ function EssayServiceSection({ studentId, applicationCount, defaultConsultant, c
           <p className="text-sm text-muted-foreground">등록된 원서·에세이 서비스가 없습니다. 총액과 시작월을 등록하면 인보이스 발행 시 매월 자동 계산됩니다.</p>
         )}
         {plans.map(p => {
-          const count = essayMonthCount(p.startMonth)
+          const count = essayMonthCount(p)
           // 중간에 끊었으면 그 달까지만 지급된다 — 카드에서 바로 보여야 한다
           const through = essayPaidThrough(p)
-          const stopped = through < essayEndMonth(p.startMonth)
+          const stopped = through < essayEndMonth(p)
           return (
             <div key={p.id} className="rounded-lg border p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -2527,7 +2527,7 @@ function EssayServiceSection({ studentId, applicationCount, defaultConsultant, c
                   <span className="font-medium text-sm">{p.consultantName || '담당 미지정'}</span>
                   {p.packageLabel && <Badge variant="outline" className="text-[10px] h-4 bg-sky-50 text-sky-700 border-sky-200">{p.packageLabel}</Badge>}
                   <Badge variant="outline" className="text-[10px] h-4 bg-indigo-50 text-indigo-700 border-indigo-200">
-                    {p.startMonth} ~ {essayEndMonth(p.startMonth)} · {count}개월
+                    {p.startMonth} ~ {essayEndMonth(p)} · {count}개월
                   </Badge>
                   {stopped && (
                     <Badge variant="outline" className="text-[10px] h-4 bg-amber-50 text-amber-700 border-amber-200">
@@ -2618,6 +2618,8 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
   const [startMonth, setStartMonth] = useState(plan?.startMonth || `${SERVICE_YEAR}-06`)
   // 중간에 끊은 달. 비우면 그해 12월까지 — 끝까지 맡은 보통의 경우다.
   const [endMonth, setEndMonth] = useState(plan?.endMonth || '')
+  // 약정 종료월 — 총액을 나누는 마지막 달. 비우면 그해 12월(종전과 같음).
+  const [termEndMonth, setTermEndMonth] = useState(plan?.termEndMonth || '')
   const [count, setCount] = useState(() => (plan?.packageLabel || '').match(/\d+/)?.[0] || '')
   const [total, setTotal] = useState(plan?.totalAmount ? String(plan.totalAmount) : '')
   // 달러로 받는 컨설턴트가 있다(예: Isabela). 금액을 원으로만 적게 두면 환산해
@@ -2626,15 +2628,17 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
   const [notes, setNotes] = useState(plan?.notes || '')
 
   const totalNum = Number(total) || 0
-  const months = essayMonthCount(startMonth)
+  const term = { startMonth, endMonth, termEndMonth }
+  const termEnd = essayEndMonth(term)
+  const months = essayMonthCount(term)
   const monthly = months > 0 ? Math.floor(totalNum / months) : 0
   const lastMonthly = months > 0 ? totalNum - monthly * (months - 1) : 0
   // 중간에 끊으면 월액은 그대로이고 지급 달 수만 줄어든다 → 실지급 합계도 줄어든다
-  const paidThrough = essayPaidThrough({ startMonth, endMonth })
-  const paidMonths = Math.max(0, Number(paidThrough.slice(5, 7)) - Number(startMonth.slice(5, 7)) + 1)
-  const paidTotal = paidThrough >= essayEndMonth(startMonth)
-    ? totalNum
-    : monthly * paidMonths
+  const paidThrough = essayPaidThrough(term)
+  // 해를 넘는 약정이 있으므로 달 번호 뺄셈으로는 안 된다
+  const mIdx = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7))
+  const paidMonths = Math.max(0, mIdx(paidThrough) - mIdx(startMonth) + 1)
+  const paidTotal = paidThrough >= termEnd ? totalNum : monthly * paidMonths
 
   const save = () => {
     if (!canEdit || !consultant.trim() || !startMonth) return
@@ -2643,6 +2647,7 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
       consultantName: consultant.trim(),
       startMonth,
       endMonth: endMonth || undefined,
+      termEndMonth: termEndMonth || undefined,
       packageLabel: count ? `원서 ${count}개` : undefined,
       notes: notes.trim() || undefined,
       ...(isManager ? { totalAmount: totalNum, currency } : {}),
@@ -2685,7 +2690,7 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
               지급 종료월 <span className="text-muted-foreground font-normal">(중간에 끊을 때만 — 비우면 그해 12월까지)</span>
             </Label>
             <div className="mt-1 flex items-center gap-2">
-              <Input type="month" value={endMonth} min={startMonth} max={essayEndMonth(startMonth)}
+              <Input type="month" value={endMonth} min={startMonth} max={termEnd}
                 onChange={e => setEndMonth(e.target.value)} />
               {endMonth && (
                 <Button size="sm" variant="ghost" className="h-9 text-xs text-muted-foreground"
@@ -2695,6 +2700,24 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
             <p className="mt-1 text-[11px] text-muted-foreground">
               에디터가 바뀌어 끝까지 못 맡은 경우에 씁니다. 예: 11월에 교체 → <b>{`${SERVICE_YEAR}-10`}</b>.
               월 지급액은 그대로이고 그 다음 달부터 인보이스에 올라오지 않습니다.
+              <b> 기간을 늘리려면 이 칸이 아니라 아래 「약정 종료월」입니다.</b>
+            </p>
+          </div>
+          <div>
+            <Label className="text-xs">
+              약정 종료월 <span className="text-muted-foreground font-normal">(총액을 나눌 마지막 달 — 비우면 그해 12월)</span>
+            </Label>
+            <div className="mt-1 flex items-center gap-2">
+              <Input type="month" value={termEndMonth} min={startMonth}
+                onChange={e => setTermEndMonth(e.target.value)} />
+              {termEndMonth && (
+                <Button size="sm" variant="ghost" className="h-9 text-xs text-muted-foreground"
+                  onClick={() => setTermEndMonth('')}>지우기</Button>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              해를 넘겨 받는 약정에 씁니다. 예: <b>11월 시작 · 이듬해 1월까지 3개월</b>로 나누려면{' '}
+              <b>{`${SERVICE_YEAR + 1}-01`}</b>. 비우면 그해 12월까지로 나눕니다.
             </p>
           </div>
           {isManager ? (
@@ -2723,9 +2746,12 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
                 )}
               </div>
               <div className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-800 space-y-0.5">
-                <div>기간: <b>{startMonth}</b> ~ <b>{essayEndMonth(startMonth)}</b> (그해 12월 종료) · <b>{months}개월</b></div>
+                <div>
+                  기간: <b>{startMonth}</b> ~ <b>{termEnd}</b>
+                  {termEndMonth ? '' : ' (그해 12월 종료)'} · <b>{months}개월</b>
+                </div>
                 <div>월 지급액(단가): <b>{formatCurrency(monthly, currency)}</b>{months > 1 && <> · 12월 <b>{formatCurrency(lastMonthly, currency)}</b> (잔액 보정)</>}</div>
-                {paidThrough < essayEndMonth(startMonth) ? (
+                {paidThrough < termEnd ? (
                   <div className="text-amber-700">
                     ⚠ <b>{paidThrough}</b> 까지만 지급 · 실지급 <b>{formatCurrency(paidTotal, currency)}</b>
                     {' '}(남은 {formatCurrency(totalNum - paidTotal, currency)}은 지급되지 않습니다)
