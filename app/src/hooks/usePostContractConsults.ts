@@ -257,6 +257,30 @@ export function useDeletePostContractConsult() {
 }
 
 /**
+ * Edge Function 오류 본문에서 사람이 읽을 사유를 꺼낸다.
+ *
+ * supabase-js 의 FunctionsHttpError 는 원래 Response 를 `context` 에 들고 있다.
+ * 그 본문에 함수가 적어 보낸 사유(키 없음·크레딧 부족 등)가 들어 있는데,
+ * 꺼내 읽지 않으면 화면에는 상태코드 이야기만 남는다.
+ */
+async function readFunctionError(error: unknown): Promise<string> {
+  const ctx = (error as { context?: unknown })?.context
+  if (!ctx || typeof (ctx as Response).text !== 'function') return ''
+  try {
+    const raw = await (ctx as Response).clone().text()
+    if (!raw) return ''
+    try {
+      const j = JSON.parse(raw) as { error?: string; message?: string }
+      return j.error || j.message || raw.slice(0, 300)
+    } catch {
+      return raw.slice(0, 300)
+    }
+  } catch {
+    return ''
+  }
+}
+
+/**
  * 전사본을 Point / Concerns / Solutions / Follow-up 으로 요약한다.
  *
  * Claude 는 음성을 못 읽는다. 그래서 여기 들어오는 건 이미 글이 된 전사본이거나
@@ -278,7 +302,10 @@ export function useSummarizeConsult() {
         },
       })
       if (error) {
-        // 함수를 아직 배포하지 않았을 때가 가장 흔하다 — 무엇을 해야 하는지 알려 준다
+        // supabase-js 는 non-2xx 면 본문을 버리고 'returned a non-2xx status code' 만
+        // 남긴다. 그래서 화면에 '왜 안 됐는지'가 한 번도 안 보였다 — 본문을 꺼내 읽는다.
+        const detail = await readFunctionError(error)
+        if (detail) throw new Error(`요약에 실패했습니다: ${detail}`)
         throw new Error(
           `요약에 실패했습니다: ${error.message}` +
           ' (Supabase 대시보드에서 summarize-consult 함수를 배포했는지 확인해 주세요)',
