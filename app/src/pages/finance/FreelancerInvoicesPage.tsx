@@ -1980,7 +1980,7 @@ export function FreelancerInvoicesPage(
   // who = 이 줄이 누구에 대한 것인지. 한 학생이 여러 달 치로 여러 줄이 되므로,
   // 줄 수와 학생 수는 다르다. 라벨에서 되짚으면 '김은서 (Amy Kim)' 의 괄호와
   // 뒤에 붙는 '(8월분)' 을 가를 수 없어, 만들 때 함께 들고 다닌다.
-  type DItem = { id: string; label: string; amount: number; originMonth?: string; received: boolean; sourceDetail?: string; who?: string }
+  type DItem = { id: string; label: string; amount: number; originMonth?: string; received: boolean; sourceDetail?: string; who?: string; currency?: InvoiceCurrency }
   const allDisplayItems = useMemo<DItem[]>(() => {
     // 이 파트너의 발행유형이 게시판과 안 맞으면(개인 파트너인데 사업자로 지정 등) 자동청구 숨김
     if (!typeMatchesBoard) return []
@@ -2127,7 +2127,8 @@ export function FreelancerInvoicesPage(
           || '학생'
         const state = lineState(key, om, who)
         if (state === 'hide') return null
-        return { id: key, label: `${who} · 원서에세이 (${line.index}/${line.count}월차)`, who, amount: line.amount, originMonth: om, received: state === 'received' }
+        // 달러로 약정한 플랜은 금액도 달러다 — 원으로 찍으면 8,000을 8천원으로 읽는다
+        return { id: key, label: `${who} · 원서에세이 (${line.index}/${line.count}월차)`, who, amount: line.amount, originMonth: om, received: state === 'received', currency: p.currency === 'USD' ? 'USD' : 'KRW' }
       }))
       .filter((x): x is DItem => x !== null)
 
@@ -2229,7 +2230,7 @@ export function FreelancerInvoicesPage(
   // 발행 대상 = 아직 지급완료 안 된 항목
   const issueItems = useMemo(() => displayItems.filter(d => !d.received).map(d => ({
     key: d.id,                      // 이 줄이 그 인보이스로 정산된다는 연결고리
-    label: d.label, amount: d.amount,
+    label: d.label, amount: d.amount, currency: d.currency,
     carried: !!d.originMonth && d.originMonth < issueMonth,
     originMonth: d.originMonth,
     sourceDetail: d.sourceDetail,   // 미팅 2건 일자 등 → 비고에 기록
@@ -2343,6 +2344,20 @@ export function FreelancerInvoicesPage(
   // "인보이스 발행" — open the form pre-filled with this month's source lines.
   const openIssueInvoice = () => {
     if (!canEdit) return
+    // 인보이스 한 장은 한 통화다. 원 인보이스에 달러 줄이 섞이면 8,000달러가
+    // 8,000원으로 찍혀 나간다 — 열기 전에 막는다.
+    const odd = issueItems.filter(r => r.currency && r.currency !== myFeeCurrency)
+    if (odd.length > 0) {
+      alert(
+        `통화가 맞지 않는 줄이 ${odd.length}건 있습니다.\n\n` +
+        `이 인보이스는 ${myFeeCurrency === 'USD' ? '달러(USD)' : '원(KRW)'}로 열립니다. ` +
+        `아래 줄은 ${myFeeCurrency === 'USD' ? '원(KRW)' : '달러(USD)'}로 약정돼 있습니다.\n\n` +
+        odd.slice(0, 5).map(r => `· ${r.label}`).join('\n') +
+        (odd.length > 5 ? `\n… 외 ${odd.length - 5}건` : '') +
+        '\n\n「인보이스설정」에서 이 분의 인보이스 통화를 맞추거나, 원서·에세이 플랜의 통화를 고쳐 주세요.',
+      )
+      return
+    }
     const initial: ParsedInvoice = {
       invoiceDate: new Date().toISOString().slice(0, 10),
       invoiceMonth: issueMonth,   // 라벨(정산월)을 항목 계산에 쓴 정산월과 일치시킴
@@ -2747,7 +2762,7 @@ export function FreelancerInvoicesPage(
                       >
                         {r.received && <CheckCircle2 className="size-3" />}
                         {/* 관리비 줄은 금액이 0이다 — 단가를 발행할 때 손으로 적기 때문에 ₩0 을 붙이면 안 된다 */}
-                        <span>{who ? lineShortLabel(r) : r.label}{r.amount > 0 ? ` · ${money(r.amount, myFeeCurrency)}` : ''}</span>
+                        <span>{who ? lineShortLabel(r) : r.label}{r.amount > 0 ? ` · ${money(r.amount, r.currency || myFeeCurrency)}` : ''}</span>
                         {/* 소급이 해를 넘기면 '12월분' 만으로는 어느 해인지 모른다 */}
                         {carried && <span className={`text-[10px] font-medium ${r.received ? 'text-emerald-100' : 'text-amber-600'}`}>({monthLabelKo(r.originMonth, issueMonth)}분{delay > 0 ? ` · ${delay}개월 이월` : ''})</span>}
                       </button>

@@ -2548,17 +2548,19 @@ function EssayServiceSection({ studentId, applicationCount, defaultConsultant, c
               {(() => {
                 const canSeeAmount = isManager || (!!p.consultantName && consultantNameKey(p.consultantName) === myKey)
                 const monthly = count > 0 ? Math.floor((p.totalAmount || 0) / count) : 0
+                // 달러로 약정한 플랜은 달러로 보여야 한다 — 원으로 찍으면 8,000을 8천원으로 읽는다
+                const cur: 'KRW' | 'USD' = p.currency === 'USD' ? 'USD' : 'KRW'
                 return (
                   <div className="grid grid-cols-3 gap-x-4 gap-y-1 text-sm">
                     {canSeeAmount ? (
                       <>
                         <div>
                           <p className="text-xs text-muted-foreground">총 금액</p>
-                          <p className="font-medium">{p.totalAmount > 0 ? formatCurrency(p.totalAmount, 'KRW') : <span className="text-muted-foreground">미입력</span>}</p>
+                          <p className="font-medium">{p.totalAmount > 0 ? formatCurrency(p.totalAmount, cur) : <span className="text-muted-foreground">미입력</span>}</p>
                         </div>
                         <div>
                           <p className="text-xs text-muted-foreground">월 지급액 (÷{count})</p>
-                          <p className="font-medium text-indigo-700">{p.totalAmount > 0 ? <>{formatCurrency(monthly, 'KRW')}<span className="text-xs text-muted-foreground">/월</span></> : '—'}</p>
+                          <p className="font-medium text-indigo-700">{p.totalAmount > 0 ? <>{formatCurrency(monthly, cur)}<span className="text-xs text-muted-foreground">/월</span></> : '—'}</p>
                         </div>
                       </>
                     ) : (
@@ -2618,6 +2620,9 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
   const [endMonth, setEndMonth] = useState(plan?.endMonth || '')
   const [count, setCount] = useState(() => (plan?.packageLabel || '').match(/\d+/)?.[0] || '')
   const [total, setTotal] = useState(plan?.totalAmount ? String(plan.totalAmount) : '')
+  // 달러로 받는 컨설턴트가 있다(예: Isabela). 금액을 원으로만 적게 두면 환산해
+  // 적어 넣게 되고, 환율이 바뀌면 얼마를 약속한 건지 아무도 모르게 된다.
+  const [currency, setCurrency] = useState<'KRW' | 'USD'>(plan?.currency === 'USD' ? 'USD' : 'KRW')
   const [notes, setNotes] = useState(plan?.notes || '')
 
   const totalNum = Number(total) || 0
@@ -2640,10 +2645,10 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
       endMonth: endMonth || undefined,
       packageLabel: count ? `원서 ${count}개` : undefined,
       notes: notes.trim() || undefined,
-      ...(isManager ? { totalAmount: totalNum } : {}),
+      ...(isManager ? { totalAmount: totalNum, currency } : {}),
     }
     if (plan) update.mutate({ id: plan.id, studentId, ...base }, { onSuccess: () => setOpen(false) })
-    else create.mutate({ studentId, ...base, totalAmount: isManager ? totalNum : 0, currency: 'KRW', createdBy }, { onSuccess: () => setOpen(false) })
+    else create.mutate({ studentId, ...base, totalAmount: isManager ? totalNum : 0, currency: isManager ? currency : 'KRW', createdBy }, { onSuccess: () => setOpen(false) })
   }
 
   return (
@@ -2695,16 +2700,35 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
           {isManager ? (
             <>
               <div>
-                <Label className="text-xs">총 금액 (원) <span className="text-muted-foreground font-normal">· 관리자·회계 전용</span></Label>
-                <Input className="mt-1" type="number" min={0} value={total} onChange={e => setTotal(e.target.value)} placeholder="예: 10000000" />
+                <Label className="text-xs">
+                  총 금액 <span className="text-muted-foreground font-normal">· 관리자·회계 전용</span>
+                </Label>
+                <div className="mt-1 flex items-center gap-2">
+                  <Input type="number" min={0} value={total} onChange={e => setTotal(e.target.value)}
+                    placeholder={currency === 'USD' ? '예: 8000' : '예: 10000000'} />
+                  <select
+                    className="h-9 shrink-0 rounded-md border border-input bg-white px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    value={currency}
+                    onChange={e => setCurrency(e.target.value === 'USD' ? 'USD' : 'KRW')}
+                  >
+                    <option value="KRW">원 (KRW)</option>
+                    <option value="USD">달러 (USD)</option>
+                  </select>
+                </div>
+                {currency === 'USD' && (
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    달러로 적은 금액은 환산하지 않고 그대로 인보이스에 올라갑니다.
+                    받는 분의 <b>인보이스 통화도 달러</b>여야 합니다 (인보이스설정).
+                  </p>
+                )}
               </div>
               <div className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-800 space-y-0.5">
                 <div>기간: <b>{startMonth}</b> ~ <b>{essayEndMonth(startMonth)}</b> (그해 12월 종료) · <b>{months}개월</b></div>
-                <div>월 지급액(단가): <b>{formatCurrency(monthly, 'KRW')}</b>{months > 1 && <> · 12월 <b>{formatCurrency(lastMonthly, 'KRW')}</b> (잔액 보정)</>}</div>
+                <div>월 지급액(단가): <b>{formatCurrency(monthly, currency)}</b>{months > 1 && <> · 12월 <b>{formatCurrency(lastMonthly, currency)}</b> (잔액 보정)</>}</div>
                 {paidThrough < essayEndMonth(startMonth) ? (
                   <div className="text-amber-700">
-                    ⚠ <b>{paidThrough}</b> 까지만 지급 · 실지급 <b>{formatCurrency(paidTotal, 'KRW')}</b>
-                    {' '}(남은 {formatCurrency(totalNum - paidTotal, 'KRW')}은 지급되지 않습니다)
+                    ⚠ <b>{paidThrough}</b> 까지만 지급 · 실지급 <b>{formatCurrency(paidTotal, currency)}</b>
+                    {' '}(남은 {formatCurrency(totalNum - paidTotal, currency)}은 지급되지 않습니다)
                   </div>
                 ) : (
                   <div className="text-indigo-500">인보이스 발행 시 시작월~12월 매월 자동 추가됩니다.</div>
