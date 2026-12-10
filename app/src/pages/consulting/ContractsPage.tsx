@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import {
   Search, Plus, Loader2, DollarSign, CheckCircle2, AlertTriangle, Clock,
   Upload, Ban, ChevronRight, ChevronDown, Trash2,
-  FileText, PlayCircle, Flag, Download,
+  FileText, PlayCircle, Flag, Download, Globe,
 } from 'lucide-react'
 import { useContractsWithInstallments, useCreateContract, useUpdateContract } from '@/hooks/useContracts'
 import { useCanEdit } from '@/hooks/usePermissions'
@@ -26,6 +26,7 @@ import { formatCurrency } from '@/types'
 import { useT } from '@/i18n/LanguageContext'
 import type { PaymentInstallment, InstallmentStatus } from '@/types'
 import { useLeads, useUpdateLead, useCreateLead } from '@/hooks/useLeads'
+import { summarizeByCountry, contractCountryName, UNKNOWN_COUNTRY } from '@/lib/contractCountry'
 import { findLeadForContract, MATCH_REASON_LABEL, type LeadMatch } from '@/lib/leadMatchForContract'
 import { cleanParentName } from '@/lib/contractAutofill'
 import { ContractPersonFields } from '@/components/ContractPersonFields'
@@ -238,6 +239,9 @@ export function ContractsPage() {
   const { data: profiles = [] } = useProfiles()
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  // 계약자 거주국가 — 계약에는 칸이 없어 이어진 리드에서 되짚는다
+  const [countryFilter, setCountryFilter] = useState<string>('all')
+  const [countryOpen, setCountryOpen] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pdfDialogOpen, setPdfDialogOpen] = useState(false)
   const [form, setForm] = useState(INITIAL_CONTRACT_FORM)
@@ -289,6 +293,8 @@ export function ContractsPage() {
   // 리드를 거치지 않고 바로 계약된 건의 유입경로. 대부분 소개라 그것을 기본값으로 둔다.
   const [leadSource, setLeadSource] = useState<string>(DIRECT_SOURCE_OPTIONS[0])
   const { data: allLeads = [] } = useLeads()
+  // 계약 → 리드 → 거주국가. 계약마다 리드 목록을 훑으면 느려진다.
+  const leadById = useMemo(() => new Map(allLeads.map(l => [l.id, l])), [allLeads])
   const updateLead = useUpdateLead()
   const createLead = useCreateLead()
   const updateContract = useUpdateContract()
@@ -394,20 +400,37 @@ export function ContractsPage() {
   })
   // Status is computed client-side (expiry-aware), so filter by it client-side too.
   const contracts = useMemo(() => {
-    if (statusFilter === 'all') return allContracts
-    return allContracts.filter(c => {
+    const byStatus = statusFilter === 'all' ? allContracts : allContracts.filter(c => {
       if (statusFilter === 'active') return c.status === 'active' || c.status === 'expiring_soon'
       if (statusFilter === 'inactive') return c.status === 'cancelled' || c.status === 'terminated'
       if (statusFilter === 'overdue') return c.installments?.some(i => i.status === 'overdue') || false
       return c.status === statusFilter
     })
-  }, [allContracts, statusFilter])
+    if (countryFilter === 'all') return byStatus
+    return byStatus.filter(c => contractCountryName(c, c.leadId ? leadById.get(c.leadId) : null) === countryFilter)
+  }, [allContracts, statusFilter, countryFilter, leadById])
 
   const statusConfig = StatusConfig(t)
 
   // Summary stats.
   // 달러 계약을 원화와 섞어 더하면 안 된다 — $47,500 이 47,500원으로 합산돼
   // 수금·미수금 합계가 틀어진다. 통화별로 따로 세고 둘 다 보여 준다.
+  /**
+   * 거주국가별 집계.
+   *
+   * 국가 필터는 빼고 센다 — 한 나라를 고른 뒤에도 다른 나라와 견줄 수 있어야
+   * 고른 의미가 있다. 상태 필터는 반영한다(취소만 보고 싶을 때가 있다).
+   */
+  const countrySummary = useMemo(() => {
+    const base = statusFilter === 'all' ? allContracts : allContracts.filter(c => {
+      if (statusFilter === 'active') return c.status === 'active' || c.status === 'expiring_soon'
+      if (statusFilter === 'inactive') return c.status === 'cancelled' || c.status === 'terminated'
+      if (statusFilter === 'overdue') return c.installments?.some(i => i.status === 'overdue') || false
+      return c.status === statusFilter
+    })
+    return summarizeByCountry({ contracts: base, leads: allLeads })
+  }, [allContracts, allLeads, statusFilter])
+
   const { total, paidByCurrency, outstandingByCurrency, cancelledCount, activeCount, endedCount } = useMemo(() => {
     const paid: Record<string, number> = {}
     const outstanding: Record<string, number> = {}
@@ -430,7 +453,7 @@ export function ContractsPage() {
   }, [allContracts])
 
   /** 원화를 먼저, 금액이 있는 통화만. 둘 다 0이면 '0 원'. */
-  const moneyText = (byCurrency: Record<string, number>) => {
+  const moneyText = (byCurrency: { KRW?: number; USD?: number }) => {
     const parts: string[] = []
     if (byCurrency.KRW) parts.push(formatCurrency(byCurrency.KRW, 'KRW'))
     if (byCurrency.USD) parts.push(formatCurrency(byCurrency.USD, 'USD'))
@@ -922,7 +945,82 @@ export function ContractsPage() {
                 <SelectItem value="cancelled">{t('contracts.cancelled')}</SelectItem>
               </SelectContent>
             </Select>
+            {/* 계약자 거주국가. 계약에는 칸이 없어 이어진 리드에서 되짚는다. */}
+            <Select value={countryFilter} onValueChange={(v) => setCountryFilter(v || 'all')}>
+              <SelectTrigger className="w-[160px] h-9">
+                <span className="truncate">
+                  {countryFilter === 'all' ? '거주국가 전체' : countryFilter}
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">거주국가 전체</SelectItem>
+                {countrySummary.rows.map(r => (
+                  <SelectItem key={r.country} value={r.country}>
+                    {r.country} ({r.count})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button variant="outline" size="sm" className="h-9 gap-1.5"
+              onClick={() => setCountryOpen(v => !v)}>
+              <Globe className="size-3.5" /> 거주국가별 금액{countryOpen ? ' ✕' : ''}
+            </Button>
           </div>
+          {countryOpen && (
+            <div className="mt-3 rounded-lg border overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-medium">거주국가</th>
+                    <th className="px-3 py-2 text-right font-medium">건수</th>
+                    <th className="px-3 py-2 text-right font-medium">계약 금액</th>
+                    <th className="px-3 py-2 text-right font-medium">수금액</th>
+                    <th className="px-3 py-2 text-right font-medium">미수금</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {countrySummary.rows.map(r => (
+                    <tr
+                      key={r.country}
+                      onClick={() => setCountryFilter(c => c === r.country ? 'all' : r.country)}
+                      className={`cursor-pointer border-t hover:bg-muted/40 ${countryFilter === r.country ? 'bg-blue-50' : ''}`}
+                      title={`${r.country} 계약만 아래 목록에 보기`}
+                    >
+                      <td className="px-3 py-2">
+                        {r.country}
+                        {r.country === UNKNOWN_COUNTRY && (
+                          <span className="ml-1.5 text-[11px] text-muted-foreground">
+                            (리드·연락처로 알 수 없음)
+                          </span>
+                        )}
+                        {r.cancelled > 0 && (
+                          <span className="ml-1.5 text-[11px] text-rose-600">취소 {r.cancelled}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{r.count}</td>
+                      <td className="px-3 py-2 text-right tabular-nums font-medium">{moneyText(r.amount)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyText(r.paid)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyText(r.outstanding)}</td>
+                    </tr>
+                  ))}
+                  <tr className="border-t bg-muted/30 font-medium">
+                    <td className="px-3 py-2">전체</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{countrySummary.total.count}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{moneyText(countrySummary.total.amount)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyText(countrySummary.total.paid)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyText(countrySummary.total.outstanding)}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p className="border-t bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+                거주국가는 계약에 적혀 있지 않아 <b>이어진 리드</b>의 거주도시·전화·학교·지역에서 되짚습니다.
+                리드가 없으면 계약서의 학교·연락처로 한 번 더 보고, 그래도 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
+                빼지 않으므로 합계는 언제나 총 계약과 맞습니다.
+                {' '}달러 계약은 원화와 섞지 않고 따로 적습니다.
+                {' '}줄을 누르면 그 나라 계약만 아래 목록에 보입니다.
+              </p>
+            </div>
+          )}
         </CardContent>
       </Card>
 
