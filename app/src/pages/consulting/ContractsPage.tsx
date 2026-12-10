@@ -453,11 +453,28 @@ export function ContractsPage() {
   }, [allContracts])
 
   /** 원화를 먼저, 금액이 있는 통화만. 둘 다 0이면 '0 원'. */
-  const moneyText = (byCurrency: { KRW?: number; USD?: number }) => {
+  const moneyParts = (byCurrency: { KRW?: number; USD?: number }) => {
     const parts: string[] = []
     if (byCurrency.KRW) parts.push(formatCurrency(byCurrency.KRW, 'KRW'))
     if (byCurrency.USD) parts.push(formatCurrency(byCurrency.USD, 'USD'))
-    return parts.length > 0 ? parts.join(' + ') : formatCurrency(0, 'KRW')
+    return parts.length > 0 ? parts : [formatCurrency(0, 'KRW')]
+  }
+  /** 한 줄로 — 문장 안에 넣을 때 */
+  const moneyText = (byCurrency: { KRW?: number; USD?: number }) => moneyParts(byCurrency).join(' + ')
+  /**
+   * 통화마다 한 줄씩.
+   *
+   * 한 줄로 이어 붙이면 '1,277,935,214 원 + $32,850.00' 이 카드 폭을 넘어
+   * 달러가 잘려 나갔다 — 폭이 고정이라 늘릴 수도 없다. 통화별로 줄을 나누면
+   * 각 줄이 짧아져 둘 다 온전히 보인다.
+   */
+  const moneyLines = (byCurrency: { KRW?: number; USD?: number }) => {
+    const parts = moneyParts(byCurrency)
+    return (
+      <div className="space-y-0.5">
+        {parts.map(x => <div key={x} className="leading-tight">{x}</div>)}
+      </div>
+    )
   }
   const totalPaidText = moneyText(paidByCurrency)
   const totalOutstandingText = moneyText(outstandingByCurrency)
@@ -900,11 +917,11 @@ export function ContractsPage() {
         <div className="grid grid-cols-2 gap-3 lg:w-[460px] shrink-0">
           <StatCard
             icon={<CheckCircle2 className="size-5 text-emerald-500 shrink-0" />}
-            value={totalPaidText} label={t('contracts.collectionComplete')}
+            value={moneyLines(paidByCurrency)} label={t('contracts.collectionComplete')}
           />
           <StatCard
             icon={<Clock className="size-5 text-blue-500 shrink-0" />}
-            value={totalOutstandingText} label={t('contracts.outstanding')}
+            value={moneyLines(outstandingByCurrency)} label={t('contracts.outstanding')}
           />
         </div>
       </div>
@@ -973,6 +990,7 @@ export function ContractsPage() {
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">거주국가</th>
                     <th className="px-3 py-2 text-right font-medium">건수</th>
+                    <th className="px-3 py-2 text-right font-medium">주소 기준</th>
                     <th className="px-3 py-2 text-right font-medium">계약 금액</th>
                     <th className="px-3 py-2 text-right font-medium">수금액</th>
                     <th className="px-3 py-2 text-right font-medium">미수금</th>
@@ -998,23 +1016,31 @@ export function ContractsPage() {
                         )}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{r.count}</td>
-                      <td className="px-3 py-2 text-right tabular-nums font-medium">{moneyText(r.amount)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyText(r.paid)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyText(r.outstanding)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                        {r.fromAddress}
+                        {r.fromAddress < r.count && (
+                          <span className="ml-1 text-[11px] text-amber-600">+{r.count - r.fromAddress} 추정</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums font-medium">{moneyLines(r.amount)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyLines(r.paid)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyLines(r.outstanding)}</td>
                     </tr>
                   ))}
                   <tr className="border-t bg-muted/30 font-medium">
                     <td className="px-3 py-2">전체</td>
                     <td className="px-3 py-2 text-right tabular-nums">{countrySummary.total.count}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{moneyText(countrySummary.total.amount)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyText(countrySummary.total.paid)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyText(countrySummary.total.outstanding)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{countrySummary.total.fromAddress}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{moneyLines(countrySummary.total.amount)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyLines(countrySummary.total.paid)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyLines(countrySummary.total.outstanding)}</td>
                   </tr>
                 </tbody>
               </table>
               <p className="border-t bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
-                거주국가는 계약에 적혀 있지 않아 <b>이어진 리드</b>의 거주도시·전화·학교·지역에서 되짚습니다.
-                리드가 없으면 계약서의 학교·연락처로 한 번 더 보고, 그래도 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
+                기준은 <b>계약서의 계약자 주소지</b>입니다. 「주소 기준」이 그렇게 정해진 건수이고,
+                「추정」은 주소가 비었거나 읽히지 않아 <b>이어진 리드</b>(거주도시·전화·학교·지역) 또는
+                계약서의 학교·연락처로 되짚은 건수입니다. 그래도 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
                 빼지 않으므로 합계는 언제나 총 계약과 맞습니다.
                 {' '}달러 계약은 원화와 섞지 않고 따로 적습니다.
                 {' '}줄을 누르면 그 나라 계약만 아래 목록에 보입니다.

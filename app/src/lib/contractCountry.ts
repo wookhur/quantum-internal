@@ -1,18 +1,24 @@
 /**
  * 계약자 거주국가별 계약금액.
  *
- * 계약에는 거주국가 칸이 없다. 리드에만 있고(residence_country), 그것도 비어 있는
- * 경우가 많아 도시·전화·학교·지역에서 되짚는 해석기(resolveInstant)를 쓴다.
- * 계약의 98% 가 리드와 이어져 있으므로 이어진 리드를 먼저 보고, 없으면 계약에
- * 적힌 학교·연락처로 한 번 더 시도한다. 그래도 모르면 '미입력' 으로 모아 둔다 —
- * 조용히 빼면 합계가 총 계약금액과 안 맞아 숫자를 믿을 수 없게 된다.
+ * 기준은 **계약서에 적힌 계약자 주소지**다. 계약마다 한 줄로 적혀 있어서
+ * (서울특별시 강남구 … / 123 Main St, Palo Alto, CA 94301) 그대로는 못 읽는다.
+ * 사전의 lookupText 는 '정확히 일치하는 이름' 만 찾으므로 주소 문장에는 안 걸린다.
+ * 그래서 주소 안을 훑어 국가 표시·한국 행정구역·미국 주/우편번호를 찾는다.
+ *
+ * 주소가 비어 있거나 읽히지 않으면 이어진 리드, 그다음 계약서의 학교·연락처로
+ * 되짚는다. 그래도 모르면 '미입력' 으로 모아 둔다 — 조용히 빼면 합계가 총
+ * 계약금액과 안 맞아 숫자를 믿을 수 없게 된다.
  *
  * 달러 계약을 원화와 섞어 더하지 않는다. $47,500 이 47,500원으로 합산되면
  * 국가별 비교가 통째로 뒤집힌다 — 화면의 다른 집계와 같은 규칙이다.
  */
-import { resolveInstant } from '@/lib/leadLocation'
+import { resolveInstant, lookupText } from '@/lib/leadLocation'
 
 export const UNKNOWN_COUNTRY = '미입력'
+
+/** 어디를 보고 정했는지. 표에서 '주소로 정한 것' 과 '되짚은 것' 을 구분해 보여 준다. */
+export type CountrySource = 'address' | 'lead' | 'contact' | 'none'
 
 export interface CountryLead {
   id: string
@@ -31,10 +37,119 @@ export interface CountryContract {
   outstandingAmount?: number
   currency?: 'KRW' | 'USD'
   status?: string
-  /** 리드가 없을 때 되짚을 거리 */
+  /** 계약서의 계약자 주소지 — 이것이 기준이다 */
+  address?: string
+  /** 주소로 모를 때 되짚을 거리 */
   schoolName?: string
   phone?: string
   parentPhone?: string
+}
+
+/** 주소 안에서 찾을 국가 표시. 긴 이름을 먼저 둬야 'US' 가 'Austin' 에 걸리지 않는다. */
+const COUNTRY_TOKENS: { country: string; patterns: RegExp[] }[] = [
+  { country: '대한민국', patterns: [/대한민국/, /\bsouth\s*korea\b/i, /republic of korea/i, /\bkorea\b/i, /(^|[^가-힣])한국([^가-힣]|$)/] },
+  { country: '미국', patterns: [/미국/, /united\s*states/i, /\bu\.?s\.?a\.?\b/i] },
+  { country: '캐나다', patterns: [/캐나다/, /\bcanada\b/i] },
+  { country: '영국', patterns: [/영국/, /united\s*kingdom/i, /\bu\.?k\.?\b/i, /\bengland\b/i, /\bscotland\b/i] },
+  { country: '싱가포르', patterns: [/싱가포르/, /\bsingapore\b/i] },
+  { country: '홍콩', patterns: [/홍콩/, /\bhong\s*kong\b/i] },
+  { country: '중국', patterns: [/중국/, /\bchina\b/i, /\bshanghai\b/i, /\bbeijing\b/i] },
+  { country: '일본', patterns: [/일본/, /\bjapan\b/i] },
+  { country: '호주', patterns: [/호주/, /\baustralia\b/i] },
+  { country: '뉴질랜드', patterns: [/뉴질랜드/, /new\s*zealand/i] },
+  { country: '아랍에미리트', patterns: [/아랍에미리트/, /\bu\.?a\.?e\.?\b/i, /united arab emirates/i, /\bdubai\b/i, /두바이/] },
+  { country: '베트남', patterns: [/베트남/, /\bvietnam\b/i] },
+  { country: '태국', patterns: [/태국/, /\bthailand\b/i] },
+  { country: '말레이시아', patterns: [/말레이시아/, /\bmalaysia\b/i] },
+  { country: '인도네시아', patterns: [/인도네시아/, /\bindonesia\b/i, /\bjakarta\b/i] },
+  { country: '필리핀', patterns: [/필리핀/, /\bphilippines\b/i] },
+  { country: '대만', patterns: [/대만/, /\btaiwan\b/i] },
+  { country: '인도', patterns: [/\bindia\b/i] },
+  { country: '독일', patterns: [/독일/, /\bgermany\b/i] },
+  { country: '프랑스', patterns: [/프랑스/, /\bfrance\b/i] },
+  { country: '스위스', patterns: [/스위스/, /\bswitzerland\b/i] },
+]
+
+/** 한국 행정구역 — 주소에 이게 있으면 국내다. */
+const KR_MARKERS = [
+  '서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종',
+  '경기', '강원', '충북', '충청북도', '충남', '충청남도',
+  '전북', '전라북도', '전남', '전라남도', '경북', '경상북도', '경남', '경상남도', '제주',
+  '특별시', '광역시', '특별자치', '자치도',
+]
+/** 번지·도로명·공동주택 표기. 시/도가 생략된 주소를 건진다. */
+const KR_SUFFIX = /(\d+\s*(번지|로|길))|(\d+동\s*\d+호)|아파트|(읍|면|리)\s|[가-힣]+구\s|[가-힣]+시\s/
+
+/** 미국 주 약자 + 우편번호 (예: 'Palo Alto, CA 94301') */
+const US_STATE_ZIP = /\b(A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\b[\s,]*\d{5}(-\d{4})?\b/
+
+/**
+ * 계약서 주소지에서 국가(한글명)를 읽는다. 못 읽으면 빈 문자열.
+ *
+ * 순서가 중요하다. 국가 이름이 적혀 있으면 그것이 가장 확실하고, 없을 때
+ * 한국 행정구역·미국 주/우편번호 같은 꼴로 판단한다. 마지막으로 콤마로 끊어
+ * 도시·지역 사전을 본다('Palo Alto, CA' 처럼 국가명이 없는 주소).
+ */
+export function countryFromAddress(address?: string | null): string {
+  const a = (address || '').trim()
+  if (!a) return ''
+
+  for (const { country, patterns } of COUNTRY_TOKENS) {
+    if (patterns.some(p => p.test(a))) return country
+  }
+  if (KR_MARKERS.some(m => a.includes(m))) return '대한민국'
+  if (US_STATE_ZIP.test(a)) return '미국'
+  if (KR_SUFFIX.test(a)) return '대한민국'
+
+  // 'Palo Alto, CA' · '뉴욕' 처럼 국가명 없이 도시·지역만 적힌 주소
+  const byPlace = lookupText(a)
+  if (byPlace?.country) return byPlace.country
+  for (const part of a.split(/[,/|]/)) {
+    const p = lookupText(part)
+    if (p?.country) return p.country
+  }
+  return ''
+}
+
+/**
+ * 계약 한 건의 거주국가와, 그것을 어디서 읽었는지.
+ *
+ * 계약서 주소지 → 이어진 리드 → 계약서의 학교·연락처 순.
+ */
+export function resolveContractCountry(
+  contract: CountryContract,
+  lead?: CountryLead | null,
+): { country: string; source: CountrySource } {
+  const byAddress = countryFromAddress(contract.address)
+  if (byAddress) return { country: byAddress, source: 'address' }
+
+  if (lead) {
+    const resolved = resolveInstant({
+      city: lead.residenceCity,
+      school: lead.currentSchool,
+      region: lead.region,
+      phone: lead.phone,
+    })
+    const name = (resolved?.country || lead.residenceCountry || '').trim()
+    if (name) return { country: name, source: 'lead' }
+  }
+
+  const fallback = resolveInstant({
+    school: contract.schoolName,
+    phone: contract.parentPhone || contract.phone,
+  })
+  const name = (fallback?.country || '').trim()
+  if (name) return { country: name, source: 'contact' }
+
+  return { country: UNKNOWN_COUNTRY, source: 'none' }
+}
+
+/** 계약 한 건의 거주국가(한글명). */
+export function contractCountryName(
+  contract: CountryContract,
+  lead?: CountryLead | null,
+): string {
+  return resolveContractCountry(contract, lead).country
 }
 
 /** 통화별 금액. 섞어 더하지 않는다. */
@@ -54,39 +169,14 @@ export interface CountryStat {
   outstanding: ByCurrency
   /** 취소·해지 건수 */
   cancelled: number
+  /** 계약서 주소지로 정한 건수. 나머지는 리드·연락처로 되짚은 것이다. */
+  fromAddress: number
 }
 
 const zero = (): ByCurrency => ({ KRW: 0, USD: 0 })
 
 function isDead(status?: string): boolean {
   return status === 'cancelled' || status === 'terminated'
-}
-
-/**
- * 계약 한 건의 거주국가(한글명).
- *
- * 이어진 리드 → 계약에 적힌 학교·연락처 순. 둘 다 모르면 '미입력'.
- */
-export function contractCountryName(
-  contract: CountryContract,
-  lead?: CountryLead | null,
-): string {
-  if (lead) {
-    const resolved = resolveInstant({
-      city: lead.residenceCity,
-      school: lead.currentSchool,
-      region: lead.region,
-      phone: lead.phone,
-    })
-    const name = (resolved?.country || lead.residenceCountry || '').trim()
-    if (name) return name
-  }
-  // 리드가 없거나 리드로도 모를 때 — 계약서에 적힌 것으로 한 번 더
-  const fallback = resolveInstant({
-    school: contract.schoolName,
-    phone: contract.parentPhone || contract.phone,
-  })
-  return (fallback?.country || '').trim() || UNKNOWN_COUNTRY
 }
 
 /**
@@ -105,17 +195,18 @@ export function summarizeByCountry(input: {
   const bump = (k: string): CountryStat => {
     let v = acc.get(k)
     if (!v) {
-      v = { country: k, count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0 }
+      v = { country: k, count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, fromAddress: 0 }
       acc.set(k, v)
     }
     return v
   }
 
   for (const c of input.contracts) {
-    const country = contractCountryName(c, c.leadId ? leadById.get(c.leadId) : null)
+    const { country, source } = resolveContractCountry(c, c.leadId ? leadById.get(c.leadId) : null)
     const cur: keyof ByCurrency = c.currency === 'USD' ? 'USD' : 'KRW'
     const v = bump(country)
     v.count += 1
+    if (source === 'address') v.fromAddress += 1
     v.amount[cur] += c.totalAmount || 0
     v.paid[cur] += c.paidAmount || 0
     if (isDead(c.status)) v.cancelled += 1
@@ -141,8 +232,9 @@ export function summarizeByCountry(input: {
         USD: s.outstanding.USD + r.outstanding.USD,
       },
       cancelled: s.cancelled + r.cancelled,
+      fromAddress: s.fromAddress + r.fromAddress,
     }),
-    { country: '전체', count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0 },
+    { country: '전체', count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, fromAddress: 0 },
   )
 
   return { rows, total }
