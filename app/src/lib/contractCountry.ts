@@ -6,19 +6,32 @@
  * 사전의 lookupText 는 '정확히 일치하는 이름' 만 찾으므로 주소 문장에는 안 걸린다.
  * 그래서 주소 안을 훑어 국가 표시·한국 행정구역·미국 주/우편번호를 찾는다.
  *
- * 주소가 비어 있거나 읽히지 않으면 이어진 리드, 그다음 계약서의 학교·연락처로
- * 되짚는다. 그래도 모르면 '미입력' 으로 모아 둔다 — 조용히 빼면 합계가 총
- * 계약금액과 안 맞아 숫자를 믿을 수 없게 된다.
+ * 계약서 칸이 비면 **Student 360 학생정보의 주소**를 본다. 서비스팀이 거기에
+ * 거주지를 적어 두는데, 계약 레코드와는 다른 표라서 그냥 두면 적어 둔 주소가
+ * 집계에 전혀 안 쓰인다. 둘 다 주소이므로 같은 '주소 기준' 으로 센다.
+ *
+ * 그래도 비어 있거나 읽히지 않으면 이어진 리드, 그다음 계약서·학생정보의
+ * 학교·연락처로 되짚는다. 끝내 모르면 '미입력' 으로 모아 둔다 — 조용히 빼면
+ * 합계가 총 계약금액과 안 맞아 숫자를 믿을 수 없게 된다.
  *
  * 달러 계약을 원화와 섞어 더하지 않는다. $47,500 이 47,500원으로 합산되면
  * 국가별 비교가 통째로 뒤집힌다 — 화면의 다른 집계와 같은 규칙이다.
  */
 import { resolveInstant, lookupText } from '@/lib/leadLocation'
+import { nameKeys } from '@/lib/leadMatchForContract'
 
 export const UNKNOWN_COUNTRY = '미입력'
 
-/** 어디를 보고 정했는지. 표에서 '주소로 정한 것' 과 '되짚은 것' 을 구분해 보여 준다. */
-export type CountrySource = 'address' | 'lead' | 'contact' | 'none'
+/**
+ * 어디를 보고 정했는지. 표에서 '주소로 정한 것' 과 '되짚은 것' 을 구분해 보여 준다.
+ * address = 계약서 주소지, studentAddress = Student 360 학생정보 주소.
+ */
+export type CountrySource = 'address' | 'studentAddress' | 'lead' | 'contact' | 'none'
+
+/** 주소로 정한 것인가 — 둘 다 사람이 적은 주소라 같이 센다. */
+export function isAddressSource(s: CountrySource): boolean {
+  return s === 'address' || s === 'studentAddress'
+}
 
 export interface CountryLead {
   id: string
@@ -27,6 +40,20 @@ export interface CountryLead {
   currentSchool?: string
   region?: string
   phone?: string
+}
+
+/** Student 360 의 학생정보. 계약과는 lead_id 또는 이름으로 이어진다. */
+export interface CountryStudent {
+  id: string
+  leadId?: string
+  /** 영문 이름 */
+  name?: string
+  koreanName?: string
+  address?: string
+  region?: string
+  school?: string
+  contact?: string
+  parentPhone?: string
 }
 
 export interface CountryContract {
@@ -39,6 +66,9 @@ export interface CountryContract {
   status?: string
   /** 계약서의 계약자 주소지 — 이것이 기준이다 */
   address?: string
+  /** 학생정보를 이름으로 이어 붙일 때 쓴다 */
+  studentName?: string
+  studentNameEn?: string
   /** 주소로 모를 때 되짚을 거리 */
   schoolName?: string
   phone?: string
@@ -112,16 +142,62 @@ export function countryFromAddress(address?: string | null): string {
 }
 
 /**
+ * 계약 ↔ 학생정보를 잇는 색인.
+ *
+ * lead_id 가 있으면 그것이 가장 확실하다. 없을 때를 대비해 이름으로도 찾는데,
+ * **같은 이름이 둘 이상이면 아예 안 쓴다** — 엉뚱한 학생의 주소를 끌어다 쓰면
+ * 국가가 조용히 틀리고, 틀린 줄도 모르게 된다.
+ */
+export interface StudentIndex {
+  byLead: Map<string, CountryStudent>
+  byName: Map<string, CountryStudent | null>
+}
+
+export function buildStudentIndex(students: CountryStudent[]): StudentIndex {
+  const byLead = new Map<string, CountryStudent>()
+  const byName = new Map<string, CountryStudent | null>()
+
+  for (const s of students) {
+    if (s.leadId && !byLead.has(s.leadId)) byLead.set(s.leadId, s)
+    for (const k of [...nameKeys(s.name), ...nameKeys(s.koreanName)]) {
+      // 이미 다른 학생이 쓰는 이름이면 둘 다 못 쓰게 막는다
+      if (byName.has(k) && byName.get(k)?.id !== s.id) byName.set(k, null)
+      else if (!byName.has(k)) byName.set(k, s)
+    }
+  }
+  return { byLead, byName }
+}
+
+export function findStudentForContract(
+  contract: CountryContract,
+  index: StudentIndex,
+): CountryStudent | null {
+  if (contract.leadId) {
+    const byLead = index.byLead.get(contract.leadId)
+    if (byLead) return byLead
+  }
+  for (const k of [...nameKeys(contract.studentName), ...nameKeys(contract.studentNameEn)]) {
+    const hit = index.byName.get(k)
+    if (hit) return hit
+  }
+  return null
+}
+
+/**
  * 계약 한 건의 거주국가와, 그것을 어디서 읽었는지.
  *
- * 계약서 주소지 → 이어진 리드 → 계약서의 학교·연락처 순.
+ * 계약서 주소지 → 학생정보 주소 → 이어진 리드 → 계약서·학생정보의 학교·연락처 순.
  */
 export function resolveContractCountry(
   contract: CountryContract,
   lead?: CountryLead | null,
+  student?: CountryStudent | null,
 ): { country: string; source: CountrySource } {
   const byAddress = countryFromAddress(contract.address)
   if (byAddress) return { country: byAddress, source: 'address' }
+
+  const byStudentAddress = countryFromAddress(student?.address)
+  if (byStudentAddress) return { country: byStudentAddress, source: 'studentAddress' }
 
   if (lead) {
     const resolved = resolveInstant({
@@ -135,8 +211,9 @@ export function resolveContractCountry(
   }
 
   const fallback = resolveInstant({
-    school: contract.schoolName,
-    phone: contract.parentPhone || contract.phone,
+    school: contract.schoolName || student?.school,
+    region: student?.region,
+    phone: contract.parentPhone || contract.phone || student?.parentPhone || student?.contact,
   })
   const name = (fallback?.country || '').trim()
   if (name) return { country: name, source: 'contact' }
@@ -148,8 +225,9 @@ export function resolveContractCountry(
 export function contractCountryName(
   contract: CountryContract,
   lead?: CountryLead | null,
+  student?: CountryStudent | null,
 ): string {
-  return resolveContractCountry(contract, lead).country
+  return resolveContractCountry(contract, lead, student).country
 }
 
 /** 통화별 금액. 섞어 더하지 않는다. */
@@ -169,8 +247,26 @@ export interface CountryStat {
   outstanding: ByCurrency
   /** 취소·해지 건수 */
   cancelled: number
-  /** 계약서 주소지로 정한 건수. 나머지는 리드·연락처로 되짚은 것이다. */
+  /** 주소(계약서 또는 학생정보)로 정한 건수. 나머지는 리드·연락처로 되짚은 것이다. */
   fromAddress: number
+}
+
+/**
+ * 계약 한 건의 거주국가를 매번 같은 규칙으로 읽어 주는 함수를 만든다.
+ * 목록·필터·집계가 서로 다른 답을 내지 않도록 한 곳에서 만든다.
+ */
+export function createCountryResolver(input: {
+  leads: CountryLead[]
+  students?: CountryStudent[]
+}): (contract: CountryContract) => { country: string; source: CountrySource } {
+  const leadById = new Map(input.leads.map(l => [l.id, l]))
+  const index = buildStudentIndex(input.students || [])
+  return (c: CountryContract) =>
+    resolveContractCountry(
+      c,
+      c.leadId ? leadById.get(c.leadId) : null,
+      findStudentForContract(c, index),
+    )
 }
 
 const zero = (): ByCurrency => ({ KRW: 0, USD: 0 })
@@ -188,8 +284,9 @@ function isDead(status?: string): boolean {
 export function summarizeByCountry(input: {
   contracts: CountryContract[]
   leads: CountryLead[]
+  students?: CountryStudent[]
 }): { rows: CountryStat[]; total: CountryStat } {
-  const leadById = new Map(input.leads.map(l => [l.id, l]))
+  const resolve = createCountryResolver({ leads: input.leads, students: input.students })
   const acc = new Map<string, CountryStat>()
 
   const bump = (k: string): CountryStat => {
@@ -202,11 +299,11 @@ export function summarizeByCountry(input: {
   }
 
   for (const c of input.contracts) {
-    const { country, source } = resolveContractCountry(c, c.leadId ? leadById.get(c.leadId) : null)
+    const { country, source } = resolve(c)
     const cur: keyof ByCurrency = c.currency === 'USD' ? 'USD' : 'KRW'
     const v = bump(country)
     v.count += 1
-    if (source === 'address') v.fromAddress += 1
+    if (isAddressSource(source)) v.fromAddress += 1
     v.amount[cur] += c.totalAmount || 0
     v.paid[cur] += c.paidAmount || 0
     if (isDead(c.status)) v.cancelled += 1

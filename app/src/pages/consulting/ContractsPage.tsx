@@ -26,7 +26,8 @@ import { formatCurrency } from '@/types'
 import { useT } from '@/i18n/LanguageContext'
 import type { PaymentInstallment, InstallmentStatus } from '@/types'
 import { useLeads, useUpdateLead, useCreateLead } from '@/hooks/useLeads'
-import { summarizeByCountry, contractCountryName, UNKNOWN_COUNTRY } from '@/lib/contractCountry'
+import { summarizeByCountry, createCountryResolver, UNKNOWN_COUNTRY } from '@/lib/contractCountry'
+import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { findLeadForContract, MATCH_REASON_LABEL, type LeadMatch } from '@/lib/leadMatchForContract'
 import { cleanParentName } from '@/lib/contractAutofill'
 import { ContractPersonFields } from '@/components/ContractPersonFields'
@@ -293,8 +294,13 @@ export function ContractsPage() {
   // 리드를 거치지 않고 바로 계약된 건의 유입경로. 대부분 소개라 그것을 기본값으로 둔다.
   const [leadSource, setLeadSource] = useState<string>(DIRECT_SOURCE_OPTIONS[0])
   const { data: allLeads = [] } = useLeads()
-  // 계약 → 리드 → 거주국가. 계약마다 리드 목록을 훑으면 느려진다.
-  const leadById = useMemo(() => new Map(allLeads.map(l => [l.id, l])), [allLeads])
+  // 거주국가는 계약서 주소지 → Student 360 주소 → 리드 순으로 읽는다.
+  // 계약마다 목록을 훑으면 느려지므로 색인을 한 번만 만든다.
+  const { data: allServiceStudents = [] } = useServiceStudents()
+  const countryOf = useMemo(
+    () => createCountryResolver({ leads: allLeads, students: allServiceStudents }),
+    [allLeads, allServiceStudents],
+  )
   const updateLead = useUpdateLead()
   const createLead = useCreateLead()
   const updateContract = useUpdateContract()
@@ -407,8 +413,8 @@ export function ContractsPage() {
       return c.status === statusFilter
     })
     if (countryFilter === 'all') return byStatus
-    return byStatus.filter(c => contractCountryName(c, c.leadId ? leadById.get(c.leadId) : null) === countryFilter)
-  }, [allContracts, statusFilter, countryFilter, leadById])
+    return byStatus.filter(c => countryOf(c).country === countryFilter)
+  }, [allContracts, statusFilter, countryFilter, countryOf])
 
   const statusConfig = StatusConfig(t)
 
@@ -428,8 +434,8 @@ export function ContractsPage() {
       if (statusFilter === 'overdue') return c.installments?.some(i => i.status === 'overdue') || false
       return c.status === statusFilter
     })
-    return summarizeByCountry({ contracts: base, leads: allLeads })
-  }, [allContracts, allLeads, statusFilter])
+    return summarizeByCountry({ contracts: base, leads: allLeads, students: allServiceStudents })
+  }, [allContracts, allLeads, allServiceStudents, statusFilter])
 
   const { total, paidByCurrency, outstandingByCurrency, cancelledCount, activeCount, endedCount } = useMemo(() => {
     const paid: Record<string, number> = {}
@@ -1038,9 +1044,10 @@ export function ContractsPage() {
                 </tbody>
               </table>
               <p className="border-t bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
-                기준은 <b>계약서의 계약자 주소지</b>입니다. 「주소 기준」이 그렇게 정해진 건수이고,
-                「추정」은 주소가 비었거나 읽히지 않아 <b>이어진 리드</b>(거주도시·전화·학교·지역) 또는
-                계약서의 학교·연락처로 되짚은 건수입니다. 그래도 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
+                기준은 <b>계약서의 계약자 주소지</b>이고, 그 칸이 비면 <b>Student 360 학생정보의 주소</b>를
+                봅니다. 「주소 기준」이 둘 중 하나로 정해진 건수이고, 「추정」은 주소가 비었거나 읽히지 않아
+                <b>이어진 리드</b>(거주도시·전화·학교·지역) 또는 학교·연락처로 되짚은 건수입니다.
+                그래도 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
                 빼지 않으므로 합계는 언제나 총 계약과 맞습니다.
                 {' '}달러 계약은 원화와 섞지 않고 따로 적습니다.
                 {' '}줄을 누르면 그 나라 계약만 아래 목록에 보입니다.
