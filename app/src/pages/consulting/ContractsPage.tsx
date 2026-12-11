@@ -26,7 +26,7 @@ import { formatCurrency } from '@/types'
 import { useT } from '@/i18n/LanguageContext'
 import type { PaymentInstallment, InstallmentStatus } from '@/types'
 import { useLeads, useUpdateLead, useCreateLead } from '@/hooks/useLeads'
-import { summarizeByCountry, createCountryResolver, UNKNOWN_COUNTRY, type CountryStat } from '@/lib/contractCountry'
+import { summarizeByCountry, createCountryResolver, UNKNOWN_COUNTRY, type CountryStat, type CountrySource } from '@/lib/contractCountry'
 import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { findLeadForContract, MATCH_REASON_LABEL, type LeadMatch } from '@/lib/leadMatchForContract'
 import { cleanParentName } from '@/lib/contractAutofill'
@@ -231,6 +231,15 @@ async function exportContractsToExcel(contracts: ContractExportRow[]) {
  */
 const DIRECT_SOURCE_OPTIONS = ['외부소개', '재계약', '대표 직접', '기타'] as const
 
+/** 거주국가를 어디서 읽었는지 — 배지에 마우스를 올리면 나온다. */
+const COUNTRY_SOURCE_HINT: Record<CountrySource, string> = {
+  region: '「지역」 칸을 보고 정했습니다',
+  address: '계약서의 계약자 주소지를 보고 정했습니다',
+  studentAddress: 'Student 360 학생정보의 주소를 보고 정했습니다',
+  contact: '지역·주소가 비어 학교 이름이나 전화 국가번호로 추정했습니다 — 틀릴 수 있습니다',
+  none: '지역·주소·학교·전화 어디에도 단서가 없습니다',
+}
+
 export function ContractsPage() {
   const navigate = useNavigate()
   const canEdit = useCanEdit(useLocation().pathname)
@@ -242,6 +251,8 @@ export function ContractsPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all')
   // 계약자 거주국가 — 계약에는 칸이 없어 이어진 리드에서 되짚는다
   const [countryFilter, setCountryFilter] = useState<string>('all')
+  /** 학교·전화로 **추정**한 건만 보기 — 어떤 계약이 짐작으로 잡혔는지 확인용 */
+  const [guessOnly, setGuessOnly] = useState(false)
   const [countryOpen, setCountryOpen] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pdfDialogOpen, setPdfDialogOpen] = useState(false)
@@ -412,9 +423,14 @@ export function ContractsPage() {
       if (statusFilter === 'overdue') return c.installments?.some(i => i.status === 'overdue') || false
       return c.status === statusFilter
     })
-    if (countryFilter === 'all') return byStatus
-    return byStatus.filter(c => countryOf(c).country === countryFilter)
-  }, [allContracts, statusFilter, countryFilter, countryOf])
+    if (countryFilter === 'all' && !guessOnly) return byStatus
+    return byStatus.filter(c => {
+      const { country, source } = countryOf(c)
+      if (countryFilter !== 'all' && country !== countryFilter) return false
+      if (guessOnly && source !== 'contact') return false
+      return true
+    })
+  }, [allContracts, statusFilter, countryFilter, guessOnly, countryOf])
 
   const statusConfig = StatusConfig(t)
 
@@ -488,14 +504,32 @@ export function ContractsPage() {
    * 「추정」은 학교 소재지·전화 국가번호로 짐작한 것이라 틀릴 수 있다. 다른
    * 건수와 섞어 하나로 적으면 어디까지 믿을지 알 수 없어 따로 세어 둔다.
    */
-  const sourceCell = (r: CountryStat) => (
+  const sourceCell = (r: CountryStat, country: string | null) => (
     <div className="flex flex-wrap justify-end gap-x-1.5 text-[11px] leading-tight text-muted-foreground">
       {r.byRegion > 0 && <span>지역 {r.byRegion}</span>}
       {r.byAddress > 0 && <span>주소 {r.byAddress}</span>}
-      {r.byGuess > 0 && <span className="text-amber-600">추정 {r.byGuess}</span>}
+      {r.byGuess > 0 && (
+        <button
+          type="button"
+          className="text-amber-600 underline underline-offset-2 hover:text-amber-700"
+          title={`${country ? `${country} ` : ''}추정 ${r.byGuess}건이 누구인지 아래 목록에 보기`}
+          onClick={e => {
+            e.stopPropagation()
+            setCountryFilter(country || 'all')
+            setGuessOnly(true)
+          }}
+        >
+          추정 {r.byGuess}
+        </button>
+      )}
       {r.byRegion + r.byAddress + r.byGuess === 0 && <span>—</span>}
     </div>
   )
+  /**
+   * 거주국가를 들여다보는 중일 때만 목록에 국가 배지를 단다.
+   * 평소에는 칸이 빽빽해서 늘 달면 읽기 어렵다.
+   */
+  const showCountryBadge = countryOpen || guessOnly || countryFilter !== 'all'
   const totalPaidText = moneyText(paidByCurrency)
   const totalOutstandingText = moneyText(outstandingByCurrency)
 
@@ -982,7 +1016,7 @@ export function ContractsPage() {
                 <SelectItem value="cancelled">{t('contracts.cancelled')}</SelectItem>
               </SelectContent>
             </Select>
-            {/* 계약자 거주국가. 계약에는 칸이 없어 이어진 리드에서 되짚는다. */}
+            {/* 계약자 거주국가. 지역 칸 → 주소 → 학교·전화 추정 순으로 읽는다. */}
             <Select value={countryFilter} onValueChange={(v) => setCountryFilter(v || 'all')}>
               <SelectTrigger className="w-[160px] h-9">
                 <span className="truncate">
@@ -1002,6 +1036,18 @@ export function ContractsPage() {
               onClick={() => setCountryOpen(v => !v)}>
               <Globe className="size-3.5" /> 거주국가별 금액{countryOpen ? ' ✕' : ''}
             </Button>
+            {/* 추정만 보는 중임을 늘 보이게 — 모르고 보면 '계약이 왜 이것뿐이지' 가 된다 */}
+            {guessOnly && (
+              <button
+                type="button"
+                onClick={() => setGuessOnly(false)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 text-xs text-amber-800 hover:bg-amber-100"
+                title="추정 보기를 끄고 전체를 봅니다"
+              >
+                <AlertTriangle className="size-3.5" />
+                추정으로 잡힌 건만 {countryFilter === 'all' ? '' : `· ${countryFilter} `}✕
+              </button>
+            )}
           </div>
           {countryOpen && (
             <div className="mt-3 rounded-lg border overflow-hidden">
@@ -1020,7 +1066,10 @@ export function ContractsPage() {
                   {countrySummary.rows.map(r => (
                     <tr
                       key={r.country}
-                      onClick={() => setCountryFilter(c => c === r.country ? 'all' : r.country)}
+                      onClick={() => {
+                        setGuessOnly(false)
+                        setCountryFilter(c => (c === r.country && !guessOnly) ? 'all' : r.country)
+                      }}
                       className={`cursor-pointer border-t hover:bg-muted/40 ${countryFilter === r.country ? 'bg-blue-50' : ''}`}
                       title={`${r.country} 계약만 아래 목록에 보기`}
                     >
@@ -1036,7 +1085,7 @@ export function ContractsPage() {
                         )}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{r.count}</td>
-                      <td className="px-3 py-2 text-right">{sourceCell(r)}</td>
+                      <td className="px-3 py-2 text-right">{sourceCell(r, r.country)}</td>
                       <td className="px-3 py-2 text-right tabular-nums font-medium">{moneyLines(r.amount)}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyLines(r.paid)}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyLines(r.outstanding)}</td>
@@ -1045,7 +1094,7 @@ export function ContractsPage() {
                   <tr className="border-t bg-muted/30 font-medium">
                     <td className="px-3 py-2">전체</td>
                     <td className="px-3 py-2 text-right tabular-nums">{countrySummary.total.count}</td>
-                    <td className="px-3 py-2 text-right">{sourceCell(countrySummary.total)}</td>
+                    <td className="px-3 py-2 text-right">{sourceCell(countrySummary.total, null)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{moneyLines(countrySummary.total.amount)}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyLines(countrySummary.total.paid)}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyLines(countrySummary.total.outstanding)}</td>
@@ -1161,6 +1210,23 @@ export function ContractsPage() {
                         <TableCell className="text-sm">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {contract.studentName}
+                            {showCountryBadge && (() => {
+                              const { country, source } = countryOf(contract)
+                              return (
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] h-4 font-normal ${
+                                    source === 'contact' ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : source === 'none' ? 'bg-gray-100 text-gray-500 border-gray-300'
+                                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                                  }`}
+                                  title={COUNTRY_SOURCE_HINT[source]}
+                                >
+                                  {country}
+                                  {source === 'contact' && ' · 추정'}
+                                </Badge>
+                              )
+                            })()}
                             {scheduleGap !== 0 && (
                               <Badge
                                 variant="outline"
