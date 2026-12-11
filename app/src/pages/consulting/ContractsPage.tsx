@@ -26,7 +26,7 @@ import { formatCurrency } from '@/types'
 import { useT } from '@/i18n/LanguageContext'
 import type { PaymentInstallment, InstallmentStatus } from '@/types'
 import { useLeads, useUpdateLead, useCreateLead } from '@/hooks/useLeads'
-import { summarizeByCountry, createCountryResolver, UNKNOWN_COUNTRY } from '@/lib/contractCountry'
+import { summarizeByCountry, createCountryResolver, UNKNOWN_COUNTRY, type CountryStat } from '@/lib/contractCountry'
 import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { findLeadForContract, MATCH_REASON_LABEL, type LeadMatch } from '@/lib/leadMatchForContract'
 import { cleanParentName } from '@/lib/contractAutofill'
@@ -482,6 +482,20 @@ export function ContractsPage() {
       </div>
     )
   }
+  /**
+   * 그 나라로 센 근거를 건수로 쪼개 보여 준다.
+   *
+   * 「추정」은 학교 소재지·전화 국가번호로 짐작한 것이라 틀릴 수 있다. 다른
+   * 건수와 섞어 하나로 적으면 어디까지 믿을지 알 수 없어 따로 세어 둔다.
+   */
+  const sourceCell = (r: CountryStat) => (
+    <div className="flex flex-wrap justify-end gap-x-1.5 text-[11px] leading-tight text-muted-foreground">
+      {r.byRegion > 0 && <span>지역 {r.byRegion}</span>}
+      {r.byAddress > 0 && <span>주소 {r.byAddress}</span>}
+      {r.byGuess > 0 && <span className="text-amber-600">추정 {r.byGuess}</span>}
+      {r.byRegion + r.byAddress + r.byGuess === 0 && <span>—</span>}
+    </div>
+  )
   const totalPaidText = moneyText(paidByCurrency)
   const totalOutstandingText = moneyText(outstandingByCurrency)
 
@@ -996,7 +1010,7 @@ export function ContractsPage() {
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">거주국가</th>
                     <th className="px-3 py-2 text-right font-medium">건수</th>
-                    <th className="px-3 py-2 text-right font-medium">주소 기준</th>
+                    <th className="px-3 py-2 text-right font-medium">근거</th>
                     <th className="px-3 py-2 text-right font-medium">계약 금액</th>
                     <th className="px-3 py-2 text-right font-medium">수금액</th>
                     <th className="px-3 py-2 text-right font-medium">미수금</th>
@@ -1014,7 +1028,7 @@ export function ContractsPage() {
                         {r.country}
                         {r.country === UNKNOWN_COUNTRY && (
                           <span className="ml-1.5 text-[11px] text-muted-foreground">
-                            (리드·연락처로 알 수 없음)
+                            (지역·주소·학교 어디에도 없음)
                           </span>
                         )}
                         {r.cancelled > 0 && (
@@ -1022,12 +1036,7 @@ export function ContractsPage() {
                         )}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{r.count}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
-                        {r.fromAddress}
-                        {r.fromAddress < r.count && (
-                          <span className="ml-1 text-[11px] text-amber-600">+{r.count - r.fromAddress} 추정</span>
-                        )}
-                      </td>
+                      <td className="px-3 py-2 text-right">{sourceCell(r)}</td>
                       <td className="px-3 py-2 text-right tabular-nums font-medium">{moneyLines(r.amount)}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyLines(r.paid)}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyLines(r.outstanding)}</td>
@@ -1036,7 +1045,7 @@ export function ContractsPage() {
                   <tr className="border-t bg-muted/30 font-medium">
                     <td className="px-3 py-2">전체</td>
                     <td className="px-3 py-2 text-right tabular-nums">{countrySummary.total.count}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{countrySummary.total.fromAddress}</td>
+                    <td className="px-3 py-2 text-right">{sourceCell(countrySummary.total)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{moneyLines(countrySummary.total.amount)}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{moneyLines(countrySummary.total.paid)}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-rose-600">{moneyLines(countrySummary.total.outstanding)}</td>
@@ -1044,10 +1053,12 @@ export function ContractsPage() {
                 </tbody>
               </table>
               <p className="border-t bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
-                기준은 <b>계약서의 계약자 주소지</b>이고, 그 칸이 비면 <b>Student 360 학생정보의 주소</b>를
-                봅니다. 「주소 기준」이 둘 중 하나로 정해진 건수이고, 「추정」은 주소가 비었거나 읽히지 않아
-                <b>이어진 리드</b>(거주도시·전화·학교·지역) 또는 학교·연락처로 되짚은 건수입니다.
-                그래도 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
+                묻는 것은 <b>학생과 학부모가 실제로 사는 나라</b>입니다(국적이 아닙니다).
+                그래서 <b>①「지역」 칸</b>을 먼저 보고, 비어 있으면 <b>② 주소</b>(계약서 → Student 360),
+                그래도 없으면 <b>③ 학교 소재지·전화 국가번호로 추정</b>합니다.
+                해외에 사는 가정도 주소 칸에는 한국 본가 주소를 적는 일이 많아 지역을 위에 둡니다 —
+                <b>그러니 지역 칸에는 가족이 실제 사는 곳을 적어 주세요.</b>
+                「추정」은 짐작이라 틀릴 수 있고, 끝내 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
                 빼지 않으므로 합계는 언제나 총 계약과 맞습니다.
                 {' '}달러 계약은 원화와 섞지 않고 따로 적습니다.
                 {' '}줄을 누르면 그 나라 계약만 아래 목록에 보입니다.

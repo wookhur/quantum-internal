@@ -1,18 +1,21 @@
 /**
  * 계약자 거주국가별 계약금액.
  *
- * 기준은 **계약서에 적힌 계약자 주소지**다. 계약마다 한 줄로 적혀 있어서
- * (서울특별시 강남구 … / 123 Main St, Palo Alto, CA 94301) 그대로는 못 읽는다.
- * 사전의 lookupText 는 '정확히 일치하는 이름' 만 찾으므로 주소 문장에는 안 걸린다.
- * 그래서 주소 안을 훑어 국가 표시·한국 행정구역·미국 주/우편번호를 찾는다.
+ * 묻는 것은 **학생과 학부모가 실제로 사는 나라**다. 국적도, 학생 혼자 있는
+ * 곳도 아니다.
  *
- * 계약서 칸이 비면 **Student 360 학생정보의 주소**를 본다. 서비스팀이 거기에
- * 거주지를 적어 두는데, 계약 레코드와는 다른 표라서 그냥 두면 적어 둔 주소가
- * 집계에 전혀 안 쓰인다. 둘 다 주소이므로 같은 '주소 기준' 으로 센다.
+ * 그래서 1순위는 '어디 사는지' 를 직접 적는 **「지역」 칸**이다. 주소를 위에
+ * 두면 안 된다 — 해외에 사는 가정도 계약서·학생정보의 주소 칸에는 한국 본가
+ * 주소를 적는 일이 흔해서, 베이징에 사는 가족이 한국으로 잡힌다.
  *
- * 그래도 비어 있거나 읽히지 않으면 이어진 리드, 그다음 계약서·학생정보의
- * 학교·연락처로 되짚는다. 끝내 모르면 '미입력' 으로 모아 둔다 — 조용히 빼면
- * 합계가 총 계약금액과 안 맞아 숫자를 믿을 수 없게 된다.
+ * 「지역」이 비어 있을 때 **주소**를 본다(계약서 → Student 360 순). 주소는
+ * 한 줄 문장이라(서울특별시 강남구 … / 123 Main St, Palo Alto, CA 94301)
+ * 사전으로는 못 읽는다 — lookupText 는 '정확히 일치하는 이름' 만 찾는다.
+ * 그래서 문장 안을 훑어 국가 표시·한국 행정구역·미국 주/우편번호를 찾는다.
+ *
+ * 여기까지가 **사람이 적은 값**이다. 그래도 모르면 학교 소재지·전화 국가번호로
+ * **추정**한다 — 이건 짐작이라 표에서 따로 센다. 끝내 모르면 '미입력' 으로
+ * 모아 둔다. 조용히 빼면 합계가 총 계약금액과 안 맞아 숫자를 믿을 수 없게 된다.
  *
  * 달러 계약을 원화와 섞어 더하지 않는다. $47,500 이 47,500원으로 합산되면
  * 국가별 비교가 통째로 뒤집힌다 — 화면의 다른 집계와 같은 규칙이다.
@@ -23,14 +26,19 @@ import { nameKeys } from '@/lib/leadMatchForContract'
 export const UNKNOWN_COUNTRY = '미입력'
 
 /**
- * 어디를 보고 정했는지. 표에서 '주소로 정한 것' 과 '되짚은 것' 을 구분해 보여 준다.
- * address = 계약서 주소지, studentAddress = Student 360 학생정보 주소.
+ * 어디를 보고 정했는지. 표에서 근거를 나눠 보여 주려고 남긴다.
+ *
+ *  region        거주 '지역' 칸 (Student 360 → 리드)
+ *  address       계약서의 계약자 주소지
+ *  studentAddress  Student 360 학생정보 주소
+ *  contact       학교 소재지·전화 국가번호로 **추정**
+ *  none          끝내 모름
  */
-export type CountrySource = 'address' | 'studentAddress' | 'lead' | 'contact' | 'none'
+export type CountrySource = 'region' | 'address' | 'studentAddress' | 'contact' | 'none'
 
-/** 주소로 정한 것인가 — 둘 다 사람이 적은 주소라 같이 센다. */
-export function isAddressSource(s: CountrySource): boolean {
-  return s === 'address' || s === 'studentAddress'
+/** 사람이 적은 값으로 정한 것인가 — 추정과 가르는 선이다. */
+export function isEnteredSource(s: CountrySource): boolean {
+  return s === 'region' || s === 'address' || s === 'studentAddress'
 }
 
 export interface CountryLead {
@@ -184,39 +192,60 @@ export function findStudentForContract(
 }
 
 /**
+ * '지역' 칸에 적힌 글에서 나라를 읽는다.
+ *
+ * 'Beijing, China' · '서울' · '미국' · '뉴욕' 처럼 꼴이 제각각이라 주소 읽는
+ * 함수를 그대로 쓴다 — 국가 표시·한국 행정구역·도시 사전을 모두 훑는다.
+ * '그 외 지역' 같은 분류 딱지는 아무 데도 안 걸려 빈 값이 된다(그게 맞다).
+ */
+function countryFromRegionText(...texts: (string | undefined | null)[]): string {
+  for (const t of texts) {
+    const c = countryFromAddress(t)
+    if (c) return c
+  }
+  return ''
+}
+
+/**
  * 계약 한 건의 거주국가와, 그것을 어디서 읽었는지.
  *
- * 계약서 주소지 → 학생정보 주소 → 이어진 리드 → 계약서·학생정보의 학교·연락처 순.
+ * 지역 칸 → 계약서 주소지 → 학생정보 주소 → 학교·전화 추정 순.
+ * 왜 주소보다 지역이 먼저인지는 파일 맨 위에 적어 두었다.
  */
 export function resolveContractCountry(
   contract: CountryContract,
   lead?: CountryLead | null,
   student?: CountryStudent | null,
 ): { country: string; source: CountrySource } {
+  // 1) 사람이 '어디 사는지' 칸에 직접 적은 값
+  const byRegion = countryFromRegionText(
+    student?.region,
+    lead?.residenceCountry,
+    lead?.residenceCity,
+    lead?.region,
+  )
+  if (byRegion) return { country: byRegion, source: 'region' }
+
+  // 2) 주소 — 계약서가 먼저, 비면 학생정보
   const byAddress = countryFromAddress(contract.address)
   if (byAddress) return { country: byAddress, source: 'address' }
 
   const byStudentAddress = countryFromAddress(student?.address)
   if (byStudentAddress) return { country: byStudentAddress, source: 'studentAddress' }
 
-  if (lead) {
-    const resolved = resolveInstant({
-      city: lead.residenceCity,
-      school: lead.currentSchool,
-      region: lead.region,
-      phone: lead.phone,
-    })
-    const name = (resolved?.country || lead.residenceCountry || '').trim()
-    if (name) return { country: name, source: 'lead' }
-  }
-
-  const fallback = resolveInstant({
-    school: contract.schoolName || student?.school,
-    region: student?.region,
-    phone: contract.parentPhone || contract.phone || student?.parentPhone || student?.contact,
+  // 3) 여기부터는 짐작이다 — 학교 소재지·전화 국가번호
+  const school = contract.schoolName || student?.school || lead?.currentSchool
+  const guess = resolveInstant({
+    school,
+    phone: contract.parentPhone || contract.phone || student?.parentPhone || student?.contact || lead?.phone,
   })
-  const name = (fallback?.country || '').trim()
+  const name = (guess?.country || '').trim()
   if (name) return { country: name, source: 'contact' }
+
+  // 학교 사전에 없는 이름이라도 'Dulwich College **Beijing**' 처럼 지명이
+  // 박혀 있는 일이 많다. 어차피 추정 칸이니 글자를 훑어서라도 건진다.
+  const bySchoolText = countryFromAddress(school)
+  if (bySchoolText) return { country: bySchoolText, source: 'contact' }
 
   return { country: UNKNOWN_COUNTRY, source: 'none' }
 }
@@ -247,8 +276,12 @@ export interface CountryStat {
   outstanding: ByCurrency
   /** 취소·해지 건수 */
   cancelled: number
-  /** 주소(계약서 또는 학생정보)로 정한 건수. 나머지는 리드·연락처로 되짚은 것이다. */
-  fromAddress: number
+  /** 지역 칸으로 정한 건수 */
+  byRegion: number
+  /** 주소(계약서 또는 학생정보)로 정한 건수 */
+  byAddress: number
+  /** 학교·전화로 **추정**한 건수. 이 숫자가 크면 그만큼 덜 믿어야 한다. */
+  byGuess: number
 }
 
 /**
@@ -292,7 +325,7 @@ export function summarizeByCountry(input: {
   const bump = (k: string): CountryStat => {
     let v = acc.get(k)
     if (!v) {
-      v = { country: k, count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, fromAddress: 0 }
+      v = { country: k, count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, byRegion: 0, byAddress: 0, byGuess: 0 }
       acc.set(k, v)
     }
     return v
@@ -303,7 +336,9 @@ export function summarizeByCountry(input: {
     const cur: keyof ByCurrency = c.currency === 'USD' ? 'USD' : 'KRW'
     const v = bump(country)
     v.count += 1
-    if (isAddressSource(source)) v.fromAddress += 1
+    if (source === 'region') v.byRegion += 1
+    else if (source === 'address' || source === 'studentAddress') v.byAddress += 1
+    else if (source === 'contact') v.byGuess += 1
     v.amount[cur] += c.totalAmount || 0
     v.paid[cur] += c.paidAmount || 0
     if (isDead(c.status)) v.cancelled += 1
@@ -329,9 +364,11 @@ export function summarizeByCountry(input: {
         USD: s.outstanding.USD + r.outstanding.USD,
       },
       cancelled: s.cancelled + r.cancelled,
-      fromAddress: s.fromAddress + r.fromAddress,
+      byRegion: s.byRegion + r.byRegion,
+      byAddress: s.byAddress + r.byAddress,
+      byGuess: s.byGuess + r.byGuess,
     }),
-    { country: '전체', count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, fromAddress: 0 },
+    { country: '전체', count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, byRegion: 0, byAddress: 0, byGuess: 0 },
   )
 
   return { rows, total }
