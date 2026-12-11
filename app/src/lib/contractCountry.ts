@@ -28,17 +28,30 @@ export const UNKNOWN_COUNTRY = '미입력'
 /**
  * 어디를 보고 정했는지. 표에서 근거를 나눠 보여 주려고 남긴다.
  *
+ *  manual        계약서에 사람이 직접 지정한 거주국가
  *  region        거주 '지역' 칸 (Student 360 → 리드)
  *  address       계약서의 계약자 주소지
  *  studentAddress  Student 360 학생정보 주소
  *  contact       학교 소재지·전화 국가번호로 **추정**
  *  none          끝내 모름
  */
-export type CountrySource = 'region' | 'address' | 'studentAddress' | 'contact' | 'none'
+export type CountrySource = 'manual' | 'region' | 'address' | 'studentAddress' | 'contact' | 'none'
 
 /** 사람이 적은 값으로 정한 것인가 — 추정과 가르는 선이다. */
 export function isEnteredSource(s: CountrySource): boolean {
-  return s === 'region' || s === 'address' || s === 'studentAddress'
+  return s === 'manual' || s === 'region' || s === 'address' || s === 'studentAddress'
+}
+
+/**
+ * 손으로 적은 거주국가를 집계에서 쓰는 이름으로 맞춘다.
+ *
+ * 'China' · '중국' · 'Beijing, China' 를 모두 '중국' 으로 모은다. 사전에 없는
+ * 나라를 적었으면 적은 그대로 쓴다 — 아는 나라만 받으면 적을 길이 없어진다.
+ */
+export function normalizeCountryInput(raw?: string | null): string {
+  const v = (raw || '').trim()
+  if (!v) return ''
+  return countryFromAddress(v) || v
 }
 
 export interface CountryLead {
@@ -72,7 +85,9 @@ export interface CountryContract {
   outstandingAmount?: number
   currency?: 'KRW' | 'USD'
   status?: string
-  /** 계약서의 계약자 주소지 — 이것이 기준이다 */
+  /** 사람이 계약서에 직접 지정한 거주국가 — 적혀 있으면 이것이 최우선이다 */
+  residenceCountry?: string
+  /** 계약서의 계약자 주소지 */
   address?: string
   /** 학생정보를 이름으로 이어 붙일 때 쓴다 */
   studentName?: string
@@ -107,6 +122,9 @@ const COUNTRY_TOKENS: { country: string; patterns: RegExp[] }[] = [
   { country: '프랑스', patterns: [/프랑스/, /\bfrance\b/i] },
   { country: '스위스', patterns: [/스위스/, /\bswitzerland\b/i] },
 ]
+
+/** 거주국가를 손으로 적을 때 고르기 쉽게 — 아는 나라 목록. 여기 없는 나라도 적을 수 있다. */
+export const KNOWN_COUNTRIES: string[] = COUNTRY_TOKENS.map(c => c.country)
 
 /** 한국 행정구역 — 주소에 이게 있으면 국내다. */
 const KR_MARKERS = [
@@ -217,6 +235,10 @@ export function resolveContractCountry(
   lead?: CountryLead | null,
   student?: CountryStudent | null,
 ): { country: string; source: CountrySource } {
+  // 0) 사람이 이 계약에 대고 직접 지정한 나라 — 어떤 짐작보다 확실하다
+  const manual = normalizeCountryInput(contract.residenceCountry)
+  if (manual) return { country: manual, source: 'manual' }
+
   // 1) 사람이 '어디 사는지' 칸에 직접 적은 값
   const byRegion = countryFromRegionText(
     student?.region,
@@ -276,6 +298,8 @@ export interface CountryStat {
   outstanding: ByCurrency
   /** 취소·해지 건수 */
   cancelled: number
+  /** 계약서에 직접 지정한 건수 */
+  byManual: number
   /** 지역 칸으로 정한 건수 */
   byRegion: number
   /** 주소(계약서 또는 학생정보)로 정한 건수 */
@@ -325,7 +349,7 @@ export function summarizeByCountry(input: {
   const bump = (k: string): CountryStat => {
     let v = acc.get(k)
     if (!v) {
-      v = { country: k, count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, byRegion: 0, byAddress: 0, byGuess: 0 }
+      v = { country: k, count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, byManual: 0, byRegion: 0, byAddress: 0, byGuess: 0 }
       acc.set(k, v)
     }
     return v
@@ -336,7 +360,8 @@ export function summarizeByCountry(input: {
     const cur: keyof ByCurrency = c.currency === 'USD' ? 'USD' : 'KRW'
     const v = bump(country)
     v.count += 1
-    if (source === 'region') v.byRegion += 1
+    if (source === 'manual') v.byManual += 1
+    else if (source === 'region') v.byRegion += 1
     else if (source === 'address' || source === 'studentAddress') v.byAddress += 1
     else if (source === 'contact') v.byGuess += 1
     v.amount[cur] += c.totalAmount || 0
@@ -364,11 +389,12 @@ export function summarizeByCountry(input: {
         USD: s.outstanding.USD + r.outstanding.USD,
       },
       cancelled: s.cancelled + r.cancelled,
+      byManual: s.byManual + r.byManual,
       byRegion: s.byRegion + r.byRegion,
       byAddress: s.byAddress + r.byAddress,
       byGuess: s.byGuess + r.byGuess,
     }),
-    { country: '전체', count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, byRegion: 0, byAddress: 0, byGuess: 0 },
+    { country: '전체', count: 0, amount: zero(), paid: zero(), outstanding: zero(), cancelled: 0, byManual: 0, byRegion: 0, byAddress: 0, byGuess: 0 },
   )
 
   return { rows, total }

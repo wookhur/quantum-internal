@@ -221,6 +221,11 @@ export interface Contract {
   schoolName: string
   gradeAtContract?: string
   address?: string
+  /**
+   * 학생·학부모가 실제로 사는 나라. 사람이 직접 지정한 값이라 지역·주소보다
+   * 먼저 쓴다 — 주소에 본가가 적혀 있거나 아무 단서가 없는 건을 여기서 바로잡는다.
+   */
+  residenceCountry?: string
   phone?: string
   /**
    * 계약서 PDF 에서 읽은 보조 정보. 사람이 적은 계약 칸과 섞지 않는다 —

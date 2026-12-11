@@ -81,6 +81,7 @@ function mapContract(row: Record<string, unknown>): Contract {
     schoolName: row.school_name as string,
     gradeAtContract: row.grade_at_contract as string,
     address: (row.address as string) || undefined,
+    residenceCountry: (row.residence_country as string) || undefined,
     phone: (row.phone as string) || undefined,
     pdfExtract: (row.pdf_extract as Contract['pdfExtract']) || undefined,
     studentNameEn: (row.student_name_en as string) || undefined,
@@ -148,6 +149,7 @@ export function useCreateContract() {
       leadId?: string
       phone?: string
       address?: string
+      residenceCountry?: string
       studentEmail?: string
       parentEmail?: string
       studentNameEn?: string
@@ -172,6 +174,7 @@ export function useCreateContract() {
       if (contract.leadId) row.lead_id = contract.leadId
       if (contract.phone) row.phone = contract.phone
       if (contract.address) row.address = contract.address
+      if (contract.residenceCountry) row.residence_country = contract.residenceCountry
       if (contract.studentEmail) row.student_email = contract.studentEmail
       if (contract.parentEmail) row.parent_email = contract.parentEmail
       if (contract.studentNameEn) row.student_name_en = contract.studentNameEn
@@ -225,6 +228,7 @@ export function useCreateContractFull() {
       contractDate: string
       expiryDate: string
       address?: string
+      residenceCountry?: string
       phone?: string
       studentEmail?: string
       parentEmail?: string
@@ -249,6 +253,7 @@ export function useCreateContractFull() {
         status: 'active',
       }
       if (contract.address) row.address = contract.address
+      if (contract.residenceCountry) row.residence_country = contract.residenceCountry
       if (contract.studentEmail) row.student_email = contract.studentEmail
       if (contract.parentEmail) row.parent_email = contract.parentEmail
       if (contract.studentNameEn) row.student_name_en = contract.studentNameEn
@@ -316,6 +321,7 @@ export function useUpdateContract() {
       contractType?: string
       contractPdfUrl?: string | null
       address?: string
+      residenceCountry?: string
       studentEmail?: string
       parentEmail?: string
       studentNameEn?: string
@@ -347,6 +353,7 @@ export function useUpdateContract() {
       if (rest.contractType !== undefined) update.contract_type = rest.contractType || null
       if (rest.contractPdfUrl !== undefined) update.contract_pdf_url = rest.contractPdfUrl
       if (rest.address !== undefined) update.address = rest.address
+      if (rest.residenceCountry !== undefined) update.residence_country = rest.residenceCountry || null
       if (rest.phone !== undefined) update.phone = rest.phone
       if (rest.studentEmail !== undefined) update.student_email = rest.studentEmail || null
       if (rest.parentEmail !== undefined) update.parent_email = rest.parentEmail || null

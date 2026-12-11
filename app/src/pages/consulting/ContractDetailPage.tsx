@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
-  ArrowLeft, Loader2, Phone, MapPin, School, Calendar,
+  ArrowLeft, Loader2, Phone, MapPin, Globe, School, Calendar,
   DollarSign, CheckCircle2, AlertTriangle, Clock, Ban,
   UserCircle, ExternalLink, Pencil, Trash2, Plus, Users, X, FileText, Star, StickyNote,
   Upload, Download,
@@ -37,6 +37,7 @@ import {
 } from '@/hooks/useContractPaymentNotes'
 import { ContractPersonFields } from '@/components/ContractPersonFields'
 import { legacyContractPhone } from '@/lib/contractPerson'
+import { normalizeCountryInput, KNOWN_COUNTRIES } from '@/lib/contractCountry'
 
 function todayLocalISO() {
   const d = new Date()
@@ -1753,6 +1754,13 @@ export function ContractDetailPage() {
               <span className="text-muted-foreground w-16">{t('contracts.address')}</span>
               <span className="font-medium">{contract.address || '-'}</span>
             </div>
+            {contract.residenceCountry && (
+              <div className="flex items-center gap-2">
+                <Globe className="size-3.5 text-muted-foreground" />
+                <span className="text-muted-foreground w-16">{t('contracts.residenceCountry')}</span>
+                <span className="font-medium">{contract.residenceCountry}</span>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <Calendar className="size-3.5 text-muted-foreground" />
               <span className="text-muted-foreground w-16">{t('contracts.contractDate')}</span>
@@ -2548,6 +2556,7 @@ function ContractEditDialog({
     applicationCount: number
     additionalServices: string
     address: string
+    residenceCountry: string
     phone: string
     studentNameEn: string
     studentPhone: string
@@ -2574,6 +2583,7 @@ function ContractEditDialog({
     applicationCount: contract.applicationCount ? String(contract.applicationCount) : '',
     additionalServices: contract.additionalServices || '',
     address: contract.address || '',
+    residenceCountry: contract.residenceCountry || '',
     studentNameEn: contract.studentNameEn || '',
     studentPhone: contract.studentPhone || '',
     studentEmail: contract.studentEmail || '',
@@ -2609,6 +2619,7 @@ function ContractEditDialog({
       applicationCount: Number(form.applicationCount) || 0,
       additionalServices: form.additionalServices,
       address: form.address,
+      residenceCountry: normalizeCountryInput(form.residenceCountry),
       studentNameEn: form.studentNameEn,
       studentPhone: form.studentPhone,
       studentEmail: form.studentEmail,
@@ -2669,6 +2680,19 @@ function ContractEditDialog({
           <div className="space-y-1 col-span-2">
             <Label className="text-xs">{t('contracts.address')}</Label>
             <Input value={form.address} onChange={e => set('address', e.target.value)} />
+          </div>
+          <div className="space-y-1 col-span-2">
+            <Label className="text-xs">{t('contracts.residenceCountry')}</Label>
+            <Input
+              list="residence-country-options-detail"
+              placeholder="예: 대한민국, 미국, 중국"
+              value={form.residenceCountry}
+              onChange={e => set('residenceCountry', e.target.value)}
+            />
+            <datalist id="residence-country-options-detail">
+              {KNOWN_COUNTRIES.map(c => <option key={c} value={c} />)}
+            </datalist>
+            <p className="text-[11px] text-muted-foreground">{t('contracts.residenceCountryHint')}</p>
           </div>
           <div className="space-y-1">
             <Label className="text-xs">{t('contracts.totalContractAmount')}</Label>

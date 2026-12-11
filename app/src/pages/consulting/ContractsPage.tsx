@@ -26,7 +26,7 @@ import { formatCurrency } from '@/types'
 import { useT } from '@/i18n/LanguageContext'
 import type { PaymentInstallment, InstallmentStatus } from '@/types'
 import { useLeads, useUpdateLead, useCreateLead } from '@/hooks/useLeads'
-import { summarizeByCountry, createCountryResolver, UNKNOWN_COUNTRY, type CountryStat, type CountrySource } from '@/lib/contractCountry'
+import { summarizeByCountry, createCountryResolver, normalizeCountryInput, KNOWN_COUNTRIES, UNKNOWN_COUNTRY, type CountryStat, type CountrySource } from '@/lib/contractCountry'
 import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { findLeadForContract, MATCH_REASON_LABEL, type LeadMatch } from '@/lib/leadMatchForContract'
 import { cleanParentName } from '@/lib/contractAutofill'
@@ -114,6 +114,7 @@ const INITIAL_CONTRACT_FORM = {
   /** 누구 것인지 구분 없던 옛 연락처 칸. 폼에서는 안 묻고 학부모→학생 순으로 채운다. */
   phone: '',
   address: '',
+  residenceCountry: '',
   totalAmount: '',
   currency: 'KRW' as 'KRW' | 'USD',
   paymentAccount: 'KR' as 'KR' | 'US',
@@ -233,6 +234,7 @@ const DIRECT_SOURCE_OPTIONS = ['외부소개', '재계약', '대표 직접', '�
 
 /** 거주국가를 어디서 읽었는지 — 배지에 마우스를 올리면 나온다. */
 const COUNTRY_SOURCE_HINT: Record<CountrySource, string> = {
+  manual: '계약서에 거주국가를 직접 지정했습니다',
   region: '「지역」 칸을 보고 정했습니다',
   address: '계약서의 계약자 주소지를 보고 정했습니다',
   studentAddress: 'Student 360 학생정보의 주소를 보고 정했습니다',
@@ -337,6 +339,7 @@ export function ContractsPage() {
         // 구분 없던 옛 칸 — 옛 조회·엑셀·리드 매칭이 아직 이걸 본다
         phone: legacyContractPhone(form, leadInfoRef.current?.phone),
         address: form.address || undefined,
+        residenceCountry: normalizeCountryInput(form.residenceCountry) || undefined,
         paymentAccount: form.paymentAccount,
         salesRep: form.salesRep || form.salesRepName.trim() || undefined,
         serviceRep: form.serviceRep || undefined,
@@ -506,6 +509,7 @@ export function ContractsPage() {
    */
   const sourceCell = (r: CountryStat, country: string | null) => (
     <div className="flex flex-wrap justify-end gap-x-1.5 text-[11px] leading-tight text-muted-foreground">
+      {r.byManual > 0 && <span className="text-slate-700">지정 {r.byManual}</span>}
       {r.byRegion > 0 && <span>지역 {r.byRegion}</span>}
       {r.byAddress > 0 && <span>주소 {r.byAddress}</span>}
       {r.byGuess > 0 && (
@@ -522,7 +526,7 @@ export function ContractsPage() {
           추정 {r.byGuess}
         </button>
       )}
-      {r.byRegion + r.byAddress + r.byGuess === 0 && <span>—</span>}
+      {r.byManual + r.byRegion + r.byAddress + r.byGuess === 0 && <span>—</span>}
     </div>
   )
   /**
@@ -788,6 +792,20 @@ export function ContractsPage() {
                     value={form.address}
                     onChange={e => setForm(f => ({ ...f, address: e.target.value }))}
                   />
+                </div>
+                {/* 거주국가 — 주소에 본가가 적히거나 단서가 없는 건을 여기서 바로잡는다 */}
+                <div className="space-y-2">
+                  <Label>{t('contracts.residenceCountry')}</Label>
+                  <Input
+                    list="residence-country-options"
+                    placeholder="예: 대한민국, 미국, 중국"
+                    value={form.residenceCountry}
+                    onChange={e => setForm(f => ({ ...f, residenceCountry: e.target.value }))}
+                  />
+                  <datalist id="residence-country-options">
+                    {KNOWN_COUNTRIES.map(c => <option key={c} value={c} />)}
+                  </datalist>
+                  <p className="text-[11px] text-muted-foreground">{t('contracts.residenceCountryHint')}</p>
                 </div>
 
                 {/* Total Amount, Currency, Payment Account */}
@@ -1103,7 +1121,8 @@ export function ContractsPage() {
               </table>
               <p className="border-t bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
                 묻는 것은 <b>학생과 학부모가 실제로 사는 나라</b>입니다(국적이 아닙니다).
-                그래서 <b>①「지역」 칸</b>을 먼저 보고, 비어 있으면 <b>② 주소</b>(계약서 → Student 360),
+                <b>⓪ 계약서에 거주국가를 직접 적어 두면 그것</b>을 쓰고, 없으면 <b>①「지역」 칸</b>,
+                비어 있으면 <b>② 주소</b>(계약서 → Student 360),
                 그래도 없으면 <b>③ 학교 소재지·전화 국가번호로 추정</b>합니다.
                 해외에 사는 가정도 주소 칸에는 한국 본가 주소를 적는 일이 많아 지역을 위에 둡니다 —
                 <b>그러니 지역 칸에는 가족이 실제 사는 곳을 적어 주세요.</b>
