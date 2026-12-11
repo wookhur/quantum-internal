@@ -232,6 +232,9 @@ async function exportContractsToExcel(contracts: ContractExportRow[]) {
  */
 const DIRECT_SOURCE_OPTIONS = ['외부소개', '재계약', '대표 직접', '기타'] as const
 
+/** '지정을 지우고 지역·주소로 되돌린다' 를 고르는 값. 빈 문자열은 Select 가 못 받는다. */
+const AUTO_COUNTRY = '__auto__'
+
 /** 거주국가를 어디서 읽었는지 — 배지에 마우스를 올리면 나온다. */
 const COUNTRY_SOURCE_HINT: Record<CountrySource, string> = {
   manual: '계약서에 거주국가를 직접 지정했습니다',
@@ -255,6 +258,8 @@ export function ContractsPage() {
   const [countryFilter, setCountryFilter] = useState<string>('all')
   /** 학교·전화로 **추정**한 건만 보기 — 어떤 계약이 짐작으로 잡혔는지 확인용 */
   const [guessOnly, setGuessOnly] = useState(false)
+  /** 목록에서 거주국가를 바로 고치는 중인 계약. 건마다 상세를 열지 않아도 되게. */
+  const [editingCountryId, setEditingCountryId] = useState<string | null>(null)
   const [countryOpen, setCountryOpen] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pdfDialogOpen, setPdfDialogOpen] = useState(false)
@@ -534,6 +539,17 @@ export function ContractsPage() {
    * 평소에는 칸이 빽빽해서 늘 달면 읽기 어렵다.
    */
   const showCountryBadge = countryOpen || guessOnly || countryFilter !== 'all'
+  /**
+   * 고를 수 있는 나라. 아는 목록에, 이미 누가 손으로 적어 둔 나라를 더한다 —
+   * 사전에 없는 나라('몽골')를 적어 둔 계약이 다음에 고칠 때 목록에서 사라지면
+   * 그 값을 다시 고를 수가 없다.
+   */
+  const countryOptions = useMemo(() => {
+    const extra = allContracts
+      .map(c => (c.residenceCountry || '').trim())
+      .filter(c => c && !KNOWN_COUNTRIES.includes(c))
+    return [...KNOWN_COUNTRIES, ...new Set(extra)]
+  }, [allContracts])
   const totalPaidText = moneyText(paidByCurrency)
   const totalOutstandingText = moneyText(outstandingByCurrency)
 
@@ -1128,6 +1144,9 @@ export function ContractsPage() {
                 <b>그러니 지역 칸에는 가족이 실제 사는 곳을 적어 주세요.</b>
                 「추정」은 짐작이라 틀릴 수 있고, 끝내 모르면 「{UNKNOWN_COUNTRY}」에 모읍니다 —
                 빼지 않으므로 합계는 언제나 총 계약과 맞습니다.
+                <br />
+                <b>고치실 때는 아래 목록에서 학생 이름 옆 국가 배지를 누르세요</b> — 그 자리에서 바로
+                지정하고, 「자동」을 고르면 지정을 지워 다시 지역·주소로 돌아갑니다.
                 {' '}달러 계약은 원화와 섞지 않고 따로 적습니다.
                 {' '}줄을 누르면 그 나라 계약만 아래 목록에 보입니다.
               </p>
@@ -1231,18 +1250,52 @@ export function ContractsPage() {
                             {contract.studentName}
                             {showCountryBadge && (() => {
                               const { country, source } = countryOf(contract)
+                              // 고치는 중 — 셀 안에서 바로 바꾸고 바로 저장한다
+                              if (editingCountryId === contract.id) {
+                                return (
+                                  <span onClick={e => e.stopPropagation()}>
+                                    <Select
+                                      open
+                                      value={contract.residenceCountry || AUTO_COUNTRY}
+                                      onValueChange={v => {
+                                        setEditingCountryId(null)
+                                        const next = (v && v !== AUTO_COUNTRY) ? v : ''
+                                        if (next === (contract.residenceCountry || '')) return
+                                        updateContract.mutate(
+                                          { id: contract.id, residenceCountry: next },
+                                          { onError: err => alert(`거주국가를 저장하지 못했습니다.\n\n${err instanceof Error ? err.message : ''}`) },
+                                        )
+                                      }}
+                                      onOpenChange={o => { if (!o) setEditingCountryId(null) }}
+                                    >
+                                      <SelectTrigger className="h-5 w-[120px] px-1.5 text-[10px]">
+                                        <span className="truncate">{contract.residenceCountry || '자동'}</span>
+                                      </SelectTrigger>
+                                      <SelectContent className="max-h-72">
+                                        <SelectItem value={AUTO_COUNTRY}>자동 (지역·주소로)</SelectItem>
+                                        {countryOptions.map(c => (
+                                          <SelectItem key={c} value={c}>{c}</SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </span>
+                                )
+                              }
                               return (
                                 <Badge
                                   variant="outline"
-                                  className={`text-[10px] h-4 font-normal ${
+                                  onClick={canEdit ? (e => { e.stopPropagation(); setEditingCountryId(contract.id) }) : undefined}
+                                  className={`text-[10px] h-4 font-normal ${canEdit ? 'cursor-pointer hover:brightness-95' : ''} ${
                                     source === 'contact' ? 'bg-amber-50 text-amber-700 border-amber-200'
                                     : source === 'none' ? 'bg-gray-100 text-gray-500 border-gray-300'
+                                    : source === 'manual' ? 'bg-blue-50 text-blue-700 border-blue-200'
                                     : 'bg-slate-50 text-slate-600 border-slate-200'
                                   }`}
-                                  title={COUNTRY_SOURCE_HINT[source]}
+                                  title={`${COUNTRY_SOURCE_HINT[source]}${canEdit ? '\n\n눌러서 고칠 수 있습니다.' : ''}`}
                                 >
                                   {country}
                                   {source === 'contact' && ' · 추정'}
+                                  {source === 'manual' && ' · 지정'}
                                 </Badge>
                               )
                             })()}
