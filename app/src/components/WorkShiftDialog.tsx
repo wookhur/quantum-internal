@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Loader2 } from 'lucide-react'
-import { todayKST, weekStart, weekDates, shiftDays } from '@/lib/date'
+import { todayKST, weekStartSun, weekDatesSun, shiftDays, weekdayKo, isWeekendYmd } from '@/lib/date'
 import { FULL_DAY_WORK } from '@/lib/leaveAttendance'
 import {
   useWorkShifts,
@@ -24,7 +24,6 @@ import {
  * 그러면 마감을 챙길 수 없다.
  */
 
-const WEEKDAY_LABEL = ['월', '화', '수', '목', '금', '토', '일']
 const KINDS: (ShiftKind | 'none')[] = ['office', 'remote', 'off', 'none']
 
 interface DayState {
@@ -46,8 +45,8 @@ export function WorkShiftDialog({ open, onOpenChange, userId, userName, defaultW
   defaultWeek?: string
 }) {
   const today = todayKST()
-  const [weekRef, setWeekRef] = useState(() => weekStart(defaultWeek || shiftDays(today, 7)))
-  const dates = useMemo(() => weekDates(weekRef), [weekRef])
+  const [weekRef, setWeekRef] = useState(() => weekStartSun(defaultWeek || shiftDays(today, 7)))
+  const dates = useMemo(() => weekDatesSun(weekRef), [weekRef])
 
   const { data: shifts = [], isLoading } = useWorkShifts(dates[0], dates[6])
   const mine = useMemo(() => shifts.filter(s => s.userId === userId), [shifts, userId])
@@ -119,10 +118,13 @@ function WeekShiftForm({ dates, today, saved, userId, onSaved }: {
   const setDay = (i: number, patch: Partial<DayState>) =>
     setDays(prev => prev.map((d, j) => (j === i ? { ...d, ...patch } : d)))
 
-  /** 평일 다섯 칸을 표준 근무로 한 번에 채운다 — 대부분은 이게 기본이다. */
+  /**
+   * 평일 다섯 칸을 표준 근무로 한 번에 채운다 — 대부분은 이게 기본이다.
+   * 주 시작이 일요일이라 '앞 다섯 칸' 이 아니라 날짜로 평일을 가린다.
+   */
   const fillWeekdays = () =>
     setDays(prev => prev.map((d, i) =>
-      i < 5 ? { kind: 'office', start: FULL_DAY_WORK.start, end: FULL_DAY_WORK.end } : d,
+      isWeekendYmd(dates[i]) ? d : { kind: 'office', start: FULL_DAY_WORK.start, end: FULL_DAY_WORK.end },
     ))
 
   const submit = async () => {
@@ -133,11 +135,11 @@ function WeekShiftForm({ dates, today, saved, userId, onSaved }: {
       if (d.kind === 'none') continue
       if (d.kind !== 'off') {
         if (!d.start || !d.end) {
-          setError(`${WEEKDAY_LABEL[i]}요일 시간을 비워 두셨습니다.`)
+          setError(`${weekdayKo(dates[i])}요일 시간을 비워 두셨습니다.`)
           return
         }
         if (d.end <= d.start) {
-          setError(`${WEEKDAY_LABEL[i]}요일 퇴근 시간이 출근 시간보다 빠릅니다.`)
+          setError(`${weekdayKo(dates[i])}요일 퇴근 시간이 출근 시간보다 빠릅니다.`)
           return
         }
       }
@@ -173,7 +175,7 @@ function WeekShiftForm({ dates, today, saved, userId, onSaved }: {
           return (
             <div key={d} className={`flex items-center gap-2 rounded px-2 py-1.5 ${d === today ? 'bg-blue-50' : ''}`}>
               <span className="w-16 shrink-0 text-sm">
-                <b className={i >= 5 ? 'text-rose-500' : ''}>{WEEKDAY_LABEL[i]}</b>
+                <b className={isWeekendYmd(d) ? 'text-rose-500' : ''}>{weekdayKo(d)}</b>
                 <span className="ml-1 text-[11px] text-muted-foreground">{Number(d.slice(8))}일</span>
               </span>
 

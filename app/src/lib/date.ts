@@ -97,3 +97,35 @@ export function weekDates(day: string): string[] {
   const mon = weekStart(day)
   return Array.from({ length: 7 }, (_, i) => shiftDays(mon, i))
 }
+
+/** 요일 글자. 0=일 — Date.getDay() 와 같은 차례다. */
+export const WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'] as const
+
+/**
+ * 'YYYY-MM-DD' 의 요일 글자.
+ *
+ * 배열 순번으로 요일을 붙이면 한 칸이라도 빠지거나 주 시작이 바뀌는 순간
+ * 날짜와 요일이 어긋난다 — 날짜에서 직접 읽는다.
+ */
+export function weekdayKo(day: string): string {
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay()
+  return WEEKDAY_KO[dow] ?? ''
+}
+
+/** 주말인가 — 토·일. */
+export function isWeekendYmd(day: string): boolean {
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay()
+  return dow === 0 || dow === 6
+}
+
+/** 그 날이 속한 주의 일요일. 일반 캘린더와 같은 시작이다. */
+export function weekStartSun(day: string): string {
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay()
+  return shiftDays(day, -dow)
+}
+
+/** 그 주의 일~토 7일. */
+export function weekDatesSun(day: string): string[] {
+  const sun = weekStartSun(day)
+  return Array.from({ length: 7 }, (_, i) => shiftDays(sun, i))
+}

@@ -50,7 +50,7 @@ import {
   useServicePrograms, useCreateProgram, useUpdateProgram, useDeleteProgram, type ServiceProgram,
 } from '@/hooks/useProgramSeats'
 import type { ServiceStudent } from '@/types'
-import { todayKST, daysFromTodayKST, shiftDays, weekDates } from '@/lib/date'
+import { todayKST, daysFromTodayKST, shiftDays, weekDatesSun, WEEKDAY_KO } from '@/lib/date'
 import { useAuth } from '@/contexts/AuthContext'
 import { useCanEdit } from '@/hooks/usePermissions'
 import { canSuperviseService } from '@/hooks/useProfiles'
@@ -124,11 +124,15 @@ function toDateStr(d: Date): string {
   return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
 }
 
+/**
+ * 그 날이 속한 주의 **일요일**.
+ *
+ * 일반 캘린더와 같이 일~토로 센다. 이 페이지의 월간 캘린더가 이미 일요일에서
+ * 시작하므로, 주간만 월요일에서 시작하면 같은 화면에서 주가 두 가지로 읽힌다.
+ */
 function getWeekStart(d: Date): Date {
-  const day = d.getDay()
-  const diff = day === 0 ? -6 : 1 - day
   const r = new Date(d)
-  r.setDate(d.getDate() + diff)
+  r.setDate(d.getDate() - d.getDay())
   r.setHours(0, 0, 0, 0)
   return r
 }
@@ -883,7 +887,6 @@ function WeekCalendar({
   const t = useT()
   const consultantName = useConsultantName()
   const today = todayKST()
-  const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일']
 
   const filtered = {
     meetings:  meetings.filter(m => consultantFilter === 'all' || m.studentConsultant === consultantFilter),
@@ -902,12 +905,13 @@ function WeekCalendar({
   return (
     <div className="border rounded-lg overflow-hidden">
       <div className="grid grid-cols-7 border-b bg-gray-50">
-        {days.map((day, i) => {
+        {days.map((day) => {
           const dateStr = toDateStr(day)
           const isToday = dateStr === today
           return (
             <div key={dateStr} className={`px-2 py-2 text-center border-r last:border-r-0 ${isToday ? 'bg-blue-50' : ''}`}>
-              <p className="text-[11px] text-gray-400 font-medium">{WEEKDAYS[i]}</p>
+              {/* 요일은 날짜에서 직접 읽는다 — 순번으로 붙이면 주 시작이 바뀔 때 어긋난다 */}
+              <p className="text-[11px] text-gray-400 font-medium">{WEEKDAY_KO[day.getDay()]}</p>
               <p className={`text-sm font-semibold mt-0.5 ${isToday ? 'text-blue-600' : 'text-gray-700'}`}>
                 {day.getDate()}
               </p>
@@ -2714,7 +2718,8 @@ export function ServiceDashboardPage() {
   )
 
   // 다음 주를 아직 안 적었나 — 금요일이 마감이라 수요일부터 눈에 띄게 둔다
-  const nextWeek = useMemo(() => weekDates(shiftDays(today, 7)), [today])
+  // 근무 입력 창과 같은 일~토 기준으로 센다 — 기준이 다르면 다 적고도 '안 적었다' 가 뜬다
+  const nextWeek = useMemo(() => weekDatesSun(shiftDays(today, 7)), [today])
   const { data: nextWeekShifts = [] } = useWorkShifts(
     canEnterShift ? nextWeek[0] : undefined,
     canEnterShift ? nextWeek[6] : undefined,

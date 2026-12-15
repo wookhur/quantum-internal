@@ -3,6 +3,7 @@ import { Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SHIFT_KIND_LABEL, type WorkShift } from '@/hooks/useWorkShifts'
 import { consultantNameKey } from '@/lib/consultants'
+import { weekdayKo, isWeekendYmd } from '@/lib/date'
 
 /**
  * 직원 주간 근무 시간표.
@@ -52,7 +53,6 @@ const PERSON_COLORS = [
   'bg-indigo-600',
 ]
 
-const WEEKDAY_LABEL = ['월', '화', '수', '목', '금', '토', '일']
 /** 한 시간 칸의 높이(px). 너무 좁으면 글자가 안 들어가고, 넓으면 하루가 화면을 넘는다. */
 const HOUR_PX = 34
 
@@ -93,7 +93,7 @@ function assignLanes(items: { start: number; end: number }[]): { lane: number[];
 }
 
 export function WorkShiftWeekGrid({ days, shifts, nameOf, meetings = [], expected = [], onEdit }: {
-  /** 'YYYY-MM-DD' 월~일 7일 */
+  /** 'YYYY-MM-DD' 일~토 7일 */
   days: string[]
   shifts: WorkShift[]
   nameOf: (userId: string) => string
@@ -112,12 +112,14 @@ export function WorkShiftWeekGrid({ days, shifts, nameOf, meetings = [], expecte
    */
   const officeShifts = useMemo(() => shifts.filter(s => s.kind === 'office'), [shifts])
 
-  const shown = useMemo(() => {
-    // 주말은 그날 근무나 미팅이 있을 때만 — 늘 비어 있는 칸 두 개가 화면을 먹는다
-    const weekendHas = (d: string) =>
-      officeShifts.some(s => s.workDate === d) || meetings.some(m => m.date === d)
-    return days.filter((d, i) => i < 5 || weekendHas(d))
-  }, [days, officeShifts, meetings])
+  /**
+   * 일곱 칸을 늘 그린다.
+   *
+   * 전에는 빈 주말을 접었는데, 그러면 요일 수가 주마다 달라져 '일요일이 어디지'를
+   * 매번 다시 찾게 된다. 달력은 칸이 고정돼 있어야 눈이 자리를 외운다 — 비어
+   * 있다는 것도 봐야 할 정보다(그날 아무도 안 나온다).
+   */
+  const shown = days
 
   // 시간을 아는 미팅만 쓴다. 시간이 없는 미팅(service_meetings 에는 시:분 칸이
   // 없다)을 요일 밑에 '시간 미정' 으로 적어 두었더니, 근무표를 보는 데 방해만 됐다.
@@ -265,12 +267,13 @@ export function WorkShiftWeekGrid({ days, shifts, nameOf, meetings = [], expecte
             <div className="flex">
               <div className="w-12 shrink-0" />
               {shown.map(d => {
-                const i = days.indexOf(d)
                 const offs = shifts.filter(s => s.workDate === d && s.kind === 'off')
+                const weekend = isWeekendYmd(d)
                 return (
                   <div key={d} className="min-w-0 flex-1 px-0.5">
-                    <div className="rounded-t bg-slate-800 py-1 text-center text-white">
-                      <p className="text-xs font-semibold">{WEEKDAY_LABEL[i] ?? ''}</p>
+                    {/* 주말은 머리를 흐리게 — 빈 칸이 둘 생기므로 평일과 구분돼야 읽힌다 */}
+                    <div className={`rounded-t py-1 text-center text-white ${weekend ? 'bg-slate-500' : 'bg-slate-800'}`}>
+                      <p className="text-xs font-semibold">{weekdayKo(d)}</p>
                       <p className="text-[10px] opacity-70">{d.slice(5).replace('-', '/')}</p>
                     </div>
                     {offs.length > 0 && (
