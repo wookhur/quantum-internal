@@ -27,6 +27,7 @@ import { useT } from '@/i18n/LanguageContext'
 import {
   useIncentivesByInstallment,
   INCENTIVE_TYPES,
+  rateLabel,
   type IncentiveType,
 } from '@/hooks/useIncentives'
 import { IncentiveExportDialog } from '@/components/IncentiveExportDialog'
@@ -222,7 +223,7 @@ export function IncentiveByPersonPage() {
           paidAmount: g.isPaid ? g.paidAmount : g.installmentAmount,
           currency: g.currency,
           recipients: g.entries.map(e => e.displayName).join(', '),
-          types: g.entries.map(e => `${t(INCENTIVE_TYPES[e.incentiveType].labelKey)} ${e.percentage}%`).join(', '),
+          types: g.entries.map(e => `${t(INCENTIVE_TYPES[e.incentiveType].labelKey)} ${rateLabel(e)}`).join(', '),
           totalPct: g.entries.reduce((s, e) => s + e.percentage, 0),
           incentiveAmount: g.entries.reduce((s, e) => s + e.incentiveAmount, 0),
           isPaid: g.isPaid,
@@ -428,7 +429,7 @@ export function IncentiveByPersonPage() {
                             <TableCell key={type} className="text-right text-sm">
                               {d.incentiveType === type ? (
                                 <Badge variant="outline" className={`text-xs ${d.isPaid ? '' : 'bg-amber-50 text-amber-600 border-amber-200'}`}>
-                                  {d.percentage}% = {formatCurrency(d.incentiveAmount)}
+                                  {rateLabel(d)} = {formatCurrency(d.incentiveAmount)}
                                 </Badge>
                               ) : (
                                 ''

@@ -29,7 +29,7 @@ import { useMentors, useAllMentorAssignments, useAllMentorSessions, majorTierAmo
 import { useAllServiceMeetings } from '@/hooks/useServiceDashboard'
 import { useAllEditorMeetings } from '@/hooks/useEditorMeetings'
 import { useConsultantName, canonicalConsultantName, consultantNameKey } from '@/lib/consultants'
-import { useIncentivesByInstallment } from '@/hooks/useIncentives'
+import { useIncentivesByInstallment, rateLabel } from '@/hooks/useIncentives'
 import { useServiceIncentiveLines } from '@/hooks/useServiceIncentives'
 import { useAllClawbacks } from '@/hooks/useClawbacks'
 import { useAllEssayPlans, essayLineForMonth } from '@/hooks/useEssayPlans'
@@ -1590,7 +1590,7 @@ export function useIncentiveLinesByPerson() {
       if (!name) return
       const arr = map.get(name) || []
       const studentLabel = resolveStudent(e.studentName) || e.contractorName || e.incentiveType
-      const sourceDetail = `계약 · ${[e.contractorName, e.installmentLabel, `${e.incentiveType} ${e.percentage}%`].filter(Boolean).join(' · ')} · 회차키 ${e.key}`
+      const sourceDetail = `계약 · ${[e.contractorName, e.installmentLabel, `${e.incentiveType} ${rateLabel(e)}`].filter(Boolean).join(' · ')} · 회차키 ${e.key}`
       arr.push({ id: `c:${e.key}`, label: studentLabel, amount: e.incentiveAmount, month: dateRef.slice(0, 7), source: 'contract', sourceDetail })
       map.set(name, arr)
     })

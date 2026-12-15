@@ -20,7 +20,7 @@ import { useContract, useCancelContract, useUpdateContract, useDeleteContract } 
 import { useUpdateInstallment, useCreateInstallments, useDeleteInstallment } from '@/hooks/useInstallments'
 import { useRevenueSharesByInstallments, useCreateRevenueShares, useUpdateRevenueShare, useDeleteRevenueShare } from '@/hooks/useRevenueShares'
 import { useECActivities } from '@/hooks/useECActivities'
-import { useContractIncentives, useCreateIncentive, useDeleteIncentive, useSetIncentiveOverrides, useIncentiveRecipients, useCreateIncentiveRecipient, INCENTIVE_TYPES, type IncentiveType } from '@/hooks/useIncentives'
+import { useContractIncentives, useCreateIncentive, useDeleteIncentive, useSetIncentiveOverrides, useSetIncentiveFixedAmount, useIncentiveRecipients, useCreateIncentiveRecipient, INCENTIVE_TYPES, type IncentiveType, type ContractIncentive } from '@/hooks/useIncentives'
 import { useProfiles, canAccessAccount } from '@/hooks/useProfiles'
 import { useIncentiveStatus } from '@/hooks/useIncentiveStatus'
 import { useCanEdit } from '@/hooks/usePermissions'
@@ -832,7 +832,7 @@ export function ContractDetailPage() {
   const { data: allProfiles = [] } = useProfiles()
   const { data: incentiveRecipients = [] } = useIncentiveRecipients()
   const createRecipient = useCreateIncentiveRecipient()
-  const [incentiveForm, setIncentiveForm] = useState({ profileId: '', customName: '', incentiveType: '' as string })
+  const [incentiveForm, setIncentiveForm] = useState({ profileId: '', customName: '', incentiveType: '' as string, fixedAmount: '' })
   const [incentiveFormKey, setIncentiveFormKey] = useState(0)
 
   const [editDialogOpen, setEditDialogOpen] = useState(false)
@@ -1595,12 +1595,16 @@ export function ContractDetailPage() {
                               {t(typeCfg.labelKey)}
                             </Badge>
                             <span className="text-sm font-medium">{inc.displayName}</span>
-                            <span className="text-xs text-muted-foreground">
-                              기본 {inc.percentage}%
-                              {inc.installmentOverrides && Object.keys(inc.installmentOverrides).length > 0 && (
-                                <span className="ml-1 text-orange-600">· 회차별 조정</span>
-                              )}
-                            </span>
+                            {inc.fixedAmount != null && inc.fixedAmount > 0 ? (
+                              <FixedAmountEditor inc={inc} canEdit={financeAccess && !isCancelled} />
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                기본 {inc.percentage}%
+                                {inc.installmentOverrides && Object.keys(inc.installmentOverrides).length > 0 && (
+                                  <span className="ml-1 text-orange-600">· 회차별 조정</span>
+                                )}
+                              </span>
+                            )}
                           </div>
                           {financeAccess && !isCancelled && (
                             <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-red-500"
@@ -1612,6 +1616,35 @@ export function ContractDetailPage() {
                         {(() => {
                           // 수금된 회차만 표시 (미입금 회차는 입금 시 나타남)
                           const paidBaseInstallments = baseInstallments.filter((i) => i.paidAmount > 0)
+                          // 금액 지정 건은 회차별 요율 표가 뜻이 없다 — 첫 회차에 한 번만
+                          // 걸리므로(useIncentives 와 같은 기준) 그 사실만 적는다.
+                          const fixed = inc.fixedAmount != null && inc.fixedAmount > 0 ? inc.fixedAmount : null
+                          if (fixed != null) {
+                            const first = baseInstallments[0]
+                            const firstPaid = !!first && first.paidAmount > 0
+                            const payStatus = first ? incentiveStatus.get(`c:${inc.id}-${first.id}`) : undefined
+                            const paidMonthLabel = payStatus?.received && payStatus.receivedMonth
+                              ? fmtPaidMonth(payStatus.receivedMonth) : ''
+                            return (
+                              <div className={`flex items-center justify-between rounded border px-3 py-1.5 text-sm ${
+                                firstPaid ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'
+                              }`}>
+                                <div className="flex items-center gap-2">
+                                  <span className={`font-medium ${firstPaid ? 'text-green-800' : 'text-gray-400'}`}>
+                                    {first ? first.label : '회차 없음'}
+                                  </span>
+                                  <span className="text-xs text-muted-foreground">금액 지정 · 한 번만 지급</span>
+                                  {paidMonthLabel && (
+                                    <span className="whitespace-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">{paidMonthLabel} 지급완료</span>
+                                  )}
+                                </div>
+                                <span className={`font-mono font-semibold ${firstPaid ? 'text-green-700' : 'text-gray-400'}`}>
+                                  {formatCurrency(fixed, contract.currency)}
+                                  {!firstPaid && <span className="ml-1 text-xs font-normal">(수금 시 지급)</span>}
+                                </span>
+                              </div>
+                            )
+                          }
                           return paidBaseInstallments.length > 0 ? (
                           <div className="space-y-1.5">
                             {paidBaseInstallments.map((inst) => {
@@ -1704,6 +1737,19 @@ export function ContractDetailPage() {
                     </SelectContent>
                   </Select>
                 </div>
+                {/* 금액 지정 — 원서서비스처럼 요율표가 없고 "이 건 팔았으니 얼마" 로
+                    정해지는 건. 비워 두면 종전처럼 유형의 정률로 계산한다. */}
+                <div className="min-w-[150px] space-y-1">
+                  <label className="text-xs text-muted-foreground">금액 지정 <span className="font-normal">(선택)</span></label>
+                  <Input
+                    type="number"
+                    min={0}
+                    placeholder="비우면 정률"
+                    value={incentiveForm.fixedAmount}
+                    onChange={e => setIncentiveForm(f => ({ ...f, fixedAmount: e.target.value }))}
+                    className="h-9"
+                  />
+                </div>
                 <Button
                   size="sm"
                   className="h-9 gap-1"
@@ -1718,9 +1764,10 @@ export function ContractDetailPage() {
                       custom_name: incentiveForm.customName.trim() || null,
                       incentive_type: typKey,
                       percentage: INCENTIVE_TYPES[typKey].defaultPct,
+                      fixed_amount: Number(incentiveForm.fixedAmount) || null,
                     }, {
                       onSuccess: () => {
-                        setIncentiveForm({ profileId: '', customName: '', incentiveType: '' })
+                        setIncentiveForm({ profileId: '', customName: '', incentiveType: '', fixedAmount: '' })
                         setIncentiveFormKey(k => k + 1)
                       },
                       onError: (err) => {
@@ -2432,6 +2479,56 @@ export function ContractDetailPage() {
 // 쪼개 보낸다. 그 사정을 적어 둘 데가 없어 계약서 여백에 손으로 적히거나 아무 데도
 // 안 남았다. 덮어쓰는 한 칸이 아니라 쌓이는 기록으로 둔다 — 수금에서 알고 싶은 건
 // "언제 무엇이 바뀌었나"이기 때문이다.
+/**
+ * 금액 지정 인센티브의 금액 — 그 자리에서 고친다.
+ *
+ * 줄을 지웠다 다시 만들면 지급완료 표시가 끊긴다(지급 상태 키가 인센티브 id 를
+ * 쓴다). 0 으로 비우면 금액 지정이 풀려 유형의 정률로 돌아간다.
+ */
+function FixedAmountEditor({ inc, canEdit }: { inc: ContractIncentive; canEdit: boolean }) {
+  const setFixed = useSetIncentiveFixedAmount()
+  const [draft, setDraft] = useState(String(inc.fixedAmount ?? ''))
+  useEffect(() => { setDraft(String(inc.fixedAmount ?? '')) }, [inc.fixedAmount])
+
+  if (!canEdit) {
+    return (
+      <span className="text-xs font-medium text-orange-700">
+        금액 지정 {formatCurrency(inc.fixedAmount || 0)}
+      </span>
+    )
+  }
+  const save = () => {
+    const next = Number(draft)
+    if (!Number.isFinite(next)) { setDraft(String(inc.fixedAmount ?? '')); return }
+    if (Math.round(next) === Math.round(inc.fixedAmount || 0)) return
+    if (next <= 0 && !window.confirm('금액 지정을 풀고 유형의 정률(%)로 돌아갑니다. 계속할까요?')) {
+      setDraft(String(inc.fixedAmount ?? '')); return
+    }
+    setFixed.mutate({ incentiveId: inc.id, amount: next }, {
+      onError: err => {
+        setDraft(String(inc.fixedAmount ?? ''))
+        window.alert(`인센티브 금액을 저장하지 못했습니다.\n\n${err instanceof Error ? err.message : ''}`)
+      },
+    })
+  }
+  return (
+    <span className="flex items-center gap-1 text-xs text-orange-700">
+      금액 지정
+      <Input
+        type="number"
+        min={0}
+        value={draft}
+        onChange={e => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+        className="h-6 w-28 px-1.5 text-xs"
+        title="비우거나 0 으로 두면 유형의 정률(%)로 돌아갑니다"
+      />
+      {setFixed.isPending && <Loader2 className="size-3 animate-spin" />}
+    </span>
+  )
+}
+
 function PaymentNotes({ contractId, canEdit }: { contractId: string; canEdit: boolean }) {
   const { user } = useAuth()
   const { data: notes = [] } = useContractPaymentNotes(contractId)

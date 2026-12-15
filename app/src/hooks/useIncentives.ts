@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows, fetchAllRowsByIds } from '@/lib/supabasePaging'
+import { fixedAnchorInstallmentId, appliesToInstallment, installmentIncentive } from '@/lib/incentiveAmount'
 import { canonicalPartnerName } from '@/lib/partners'
 
 // ---------------------------------------------------------------------------
@@ -17,6 +18,17 @@ export interface ContractIncentive {
   displayName: string
   incentiveType: 'partner_sales' | 'partner_fee' | 'cold_call' | 'total_revenue' | 'total_revenue_1_5' | 'external_fee' | 'service_team' | 'service_director' | 'sales_contribution'
   percentage: number
+  /**
+   * 금액 지정 — 정률이 아니라 '얼마' 로 약속한 인센티브.
+   *
+   * 원서서비스처럼 계약서 없이 구두로 잇는 건은 요율표가 없고 "이 건 팔았으니
+   * 얼마" 로 정해진다. 적혀 있으면 percentage 대신 이 금액을 쓴다.
+   *
+   * 회차마다 되풀이되면 안 되므로 기준 회차 하나에만 걸린다 — 특정 회차에 건
+   * 인센티브면 그 회차, 계약 전체에 건 것이면 첫 회차(= 첫 수금에 맞춰 지급).
+   * 비어 있으면(기존 모든 줄) 종전과 똑같이 정률로 계산한다.
+   */
+  fixedAmount: number | null
   /** When set, this incentive applies only to that specific installment (extra payments) */
   installmentId: string | null
   /** 회차별 요율 오버라이드: { installmentId: percent }. 없는 회차는 기본 percentage 적용. */
@@ -56,14 +68,26 @@ export interface IncentiveByInstallment {
   displayName: string
   incentiveType: IncentiveType
   percentage: number
-  /** Computed: paidAmount * percentage / 100 */
+  /** Computed: paidAmount * percentage / 100 — 금액 지정 건이면 적어 둔 금액 그대로 */
   incentiveAmount: number
+  /** 금액 지정 건인가. percentage 는 0 으로 오므로 '0% 짜리'와 구분하려면 이걸 본다. */
+  isFixed: boolean
   /** Whether the underlying installment is paid */
   isPaid: boolean
   /** Due date for unpaid installments */
   dueDate: string
   /** The installment's expected amount (before payment) */
   installmentAmount: number
+}
+
+/**
+ * 요율 표기 — 금액 지정 건은 요율이 없다.
+ *
+ * 금액 지정이면 percentage 가 0 으로 오는데, 그대로 찍으면 '0%' 가 되어
+ * "인센티브가 0" 으로 읽힌다. 금액은 옆에 따로 찍히므로 여기서는 성격만 말한다.
+ */
+export function rateLabel(e: { isFixed?: boolean; percentage: number }): string {
+  return e.isFixed ? '금액 지정' : `${e.percentage}%`
 }
 
 export const INCENTIVE_TYPES = {
@@ -97,6 +121,7 @@ function mapIncentive(row: Record<string, unknown>): ContractIncentive {
     displayName: profileName || customName || '',
     incentiveType: row.incentive_type as ContractIncentive['incentiveType'],
     percentage: Number(row.percentage) || 0,
+    fixedAmount: row.fixed_amount != null ? Number(row.fixed_amount) : null,
     installmentId: (row.installment_id as string) || null,
     installmentOverrides: (row.installment_overrides as Record<string, number>) || null,
     createdAt: row.created_at as string,
@@ -274,14 +299,13 @@ export function useIncentivesByInstallment() {
           || ((contract?.status as string) || '') === 'terminated'
 
         const allInsts = instMap.get(inc.contractId) || []
+        // 금액 지정이 걸릴 기준 회차 — 회차마다 되풀이되면 한 건에 여러 번 나간다
+        const anchorId = fixedAnchorInstallmentId(allInsts)
         for (const pi of allInsts) {
           // Scope matching: base incentives → base installments only,
-          // installment-specific incentives → that installment only
-          if (inc.installmentId) {
-            if (pi.id !== inc.installmentId) continue
-          } else {
-            if (pi.category !== 'base') continue
-          }
+          // installment-specific incentives → that installment only.
+          // 금액 지정은 기준 회차 하나에만. (lib/incentiveAmount 에 테스트가 있다)
+          if (!appliesToInstallment(inc, pi, anchorId)) continue
 
           const isPaid = pi.status === 'paid' || (pi.paidAmount > 0 && pi.paidAmount >= pi.amount)
           // 취소·해지 계약의 미지급 회차는 스킵 (미래에 지급 안 될 돈 → 인센티브 없음)
@@ -290,9 +314,11 @@ export function useIncentivesByInstallment() {
           // 입금 완료: paid_amount 기준, 미입금: 예정 금액(amount) 기준
           const baseAmount = isPaid ? pi.paidAmount : pi.amount
           const amountExVat = Math.round(baseAmount / 1.1)
-          // 회차별 요율 오버라이드: 해당 회차에 지정된 %가 있으면 그 값, 없으면 기본 percentage
-          const effPct = inc.installmentOverrides?.[pi.id] ?? inc.percentage
-          const incentiveAmount = Math.round(amountExVat * effPct / 100)
+          // 회차별 요율 오버라이드: 해당 회차에 지정된 %가 있으면 그 값, 없으면 기본 percentage.
+          // 금액 지정 건이면 적어 둔 금액 그대로(요율은 0으로 온다).
+          const share = installmentIncentive(inc, amountExVat, pi.id)
+          const effPct = share.percentage
+          const incentiveAmount = share.amount
           results.push({
             key: `${inc.id}-${pi.id}`,
             incentiveId: inc.id,
@@ -312,6 +338,7 @@ export function useIncentivesByInstallment() {
             incentiveType: inc.incentiveType,
             percentage: effPct,
             incentiveAmount,
+            isFixed: share.isFixed,
             isPaid,
             dueDate: pi.dueDate,
             installmentAmount: pi.amount,
@@ -378,6 +405,7 @@ export function useIncentivesByInstallment() {
               incentiveType: 'external_fee' as IncentiveType,
               percentage: Number(s.percentage) || 0,
               incentiveAmount: Number(s.amount) || 0,
+              isFixed: false,
               isPaid: true,
               dueDate: (inst.due_date as string) || '',
               installmentAmount: Number(inst.amount) || 0,
@@ -434,6 +462,7 @@ export function useIncentivesByInstallment() {
               incentiveType: 'external_fee' as IncentiveType,
               percentage: c.pct,
               incentiveAmount: Math.round((billed * c.pct) / 100),
+              isFixed: false,
               isPaid: true,
               dueDate: '',
               installmentAmount: billed,
@@ -463,6 +492,8 @@ export function useCreateIncentive() {
       custom_name?: string | null
       incentive_type: IncentiveType
       percentage: number
+      /** 정률 대신 금액으로 약속한 건 (원서서비스 등). 적으면 percentage 는 안 쓴다. */
+      fixed_amount?: number | null
       installment_id?: string | null
     }) => {
       const row: Record<string, unknown> = {
@@ -470,6 +501,7 @@ export function useCreateIncentive() {
         incentive_type: input.incentive_type,
         percentage: input.percentage,
       }
+      if (input.fixed_amount != null && input.fixed_amount > 0) row.fixed_amount = input.fixed_amount
       if (input.profile_id) row.profile_id = input.profile_id
       if (input.custom_name) row.custom_name = input.custom_name
       if (input.installment_id) row.installment_id = input.installment_id
@@ -505,6 +537,31 @@ export function useDeleteIncentive() {
 }
 
 /** 인센티브 1건의 회차별 요율 오버라이드 전체를 저장(빈 맵이면 null로 초기화). */
+/**
+ * 금액 지정 인센티브 금액을 고치거나 지운다.
+ *
+ * 0 이나 빈 값을 넣으면 null 로 지워 정률 계산으로 돌아간다 — 잘못 적은 금액을
+ * 되돌릴 길이 없으면 결국 줄을 지웠다 다시 만들게 되고, 그러면 지급 상태 기록이
+ * 끊긴다(지급완료 키가 인센티브 id 를 쓴다).
+ */
+export function useSetIncentiveFixedAmount() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ incentiveId, amount }: { incentiveId: string; amount: number | null }) => {
+      const next = amount != null && amount > 0 ? Math.round(amount) : null
+      const { error } = await supabase
+        .from('contract_incentives')
+        .update({ fixed_amount: next })
+        .eq('id', incentiveId)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['incentives'] })
+      qc.invalidateQueries({ queryKey: ['contracts'] })
+    },
+  })
+}
+
 export function useSetIncentiveOverrides() {
   const qc = useQueryClient()
   return useMutation({

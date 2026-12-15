@@ -17,6 +17,7 @@ import { useT } from '@/i18n/LanguageContext'
 import {
   useIncentivesByInstallment,
   INCENTIVE_TYPES,
+  rateLabel,
   type IncentiveByInstallment,
 } from '@/hooks/useIncentives'
 import { IncentiveExportDialog } from '@/components/IncentiveExportDialog'
@@ -187,7 +188,7 @@ export function IncentiveByContractPage() {
           paidAmount: g.isPaid ? g.paidAmount : g.installmentAmount,
           currency: g.currency,
           recipients: g.entries.map(e => e.displayName).join(', '),
-          types: g.entries.map(e => `${t(INCENTIVE_TYPES[e.incentiveType].labelKey)} ${e.percentage}%`).join(', '),
+          types: g.entries.map(e => `${t(INCENTIVE_TYPES[e.incentiveType].labelKey)} ${rateLabel(e)}`).join(', '),
           totalPct: g.entries.reduce((s, e) => s + e.percentage, 0),
           incentiveAmount: g.entries.reduce((s, e) => s + e.incentiveAmount, 0),
           isPaid: g.isPaid,
@@ -390,7 +391,7 @@ export function IncentiveByContractPage() {
                       <div className="flex flex-wrap gap-1">
                         {group.entries.map((e) => (
                           <Badge key={e.key} variant="outline" className="text-xs">
-                            {t(INCENTIVE_TYPES[e.incentiveType].labelKey)} {e.percentage}%
+                            {t(INCENTIVE_TYPES[e.incentiveType].labelKey)} {rateLabel(e)}
                           </Badge>
                         ))}
                       </div>
