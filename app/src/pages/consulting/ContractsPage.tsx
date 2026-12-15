@@ -115,6 +115,8 @@ const INITIAL_CONTRACT_FORM = {
   phone: '',
   address: '',
   residenceCountry: '',
+  /** 실물 계약서 없이 말로만 합의한 건 (원서서비스 등). 매출·수금은 똑같이 잡힌다. */
+  isVerbal: false,
   totalAmount: '',
   currency: 'KRW' as 'KRW' | 'USD',
   paymentAccount: 'KR' as 'KR' | 'US',
@@ -345,6 +347,7 @@ export function ContractsPage() {
         phone: legacyContractPhone(form, leadInfoRef.current?.phone),
         address: form.address || undefined,
         residenceCountry: normalizeCountryInput(form.residenceCountry) || undefined,
+        isVerbal: form.isVerbal || undefined,
         paymentAccount: form.paymentAccount,
         salesRep: form.salesRep || form.salesRepName.trim() || undefined,
         serviceRep: form.serviceRep || undefined,
@@ -760,6 +763,35 @@ export function ContractsPage() {
                     📋 {t('contracts.fromLeadMessage')}
                   </div>
                 )}
+                {/* 계약 형태 — 원서서비스처럼 계약서를 안 쓰는 건은 '구두' 로 남겨 둬야
+                    나중에 아무도 없는 PDF 를 찾아 헤매지 않는다. 돈 계산은 똑같다. */}
+                <div className="space-y-2">
+                  <Label>계약 형태</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {([false, true] as const).map(v => (
+                      <button
+                        key={String(v)}
+                        type="button"
+                        onClick={() => setForm(f => ({ ...f, isVerbal: v }))}
+                        className={`rounded-lg border px-3 py-2 text-sm text-left transition-colors ${
+                          form.isVerbal === v
+                            ? 'border-primary bg-primary/5 font-medium'
+                            : 'border-input hover:bg-muted/50'
+                        }`}
+                      >
+                        <div>{v ? '🗣 구두 계약' : '📄 서면 계약'}</div>
+                        <div className="text-[11px] font-normal text-muted-foreground">
+                          {v ? '계약서 없이 합의 (원서서비스 등)' : '실물 계약서를 씁니다'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                  {form.isVerbal && (
+                    <p className="text-[11px] text-muted-foreground">
+                      매출·수금·미수금은 서면 계약과 똑같이 잡힙니다. 계약서 PDF 칸만 비워 둡니다.
+                    </p>
+                  )}
+                </div>
                 <ContractPersonFields
                   value={form}
                   onChange={patch => setForm(f => ({ ...f, ...patch }))}
@@ -1299,6 +1331,15 @@ export function ContractsPage() {
                                 </Badge>
                               )
                             })()}
+                            {contract.isVerbal && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] h-4 font-normal bg-violet-50 text-violet-700 border-violet-200"
+                                title="구두 계약 — 실물 계약서가 없습니다. 매출·수금은 서면 계약과 똑같이 잡힙니다."
+                              >
+                                🗣 구두
+                              </Badge>
+                            )}
                             {scheduleGap !== 0 && (
                               <Badge
                                 variant="outline"

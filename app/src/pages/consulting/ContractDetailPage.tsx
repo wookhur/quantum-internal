@@ -269,7 +269,12 @@ function ContractInfoCard({ contract, canEdit }: { contract: Contract; canEdit: 
           <Input type="number" min={0} value={appCount} onChange={e => setAppCount(e.target.value)} onBlur={saveCount} disabled={!canEdit} placeholder="예: 10" className="h-9" />
         </div>
         <div className="space-y-1">
-          <Label className="text-xs">실물 계약서 (PDF)</Label>
+          <Label className="text-xs">
+            실물 계약서 (PDF)
+            {contract.isVerbal && !pdfUrl && (
+              <span className="ml-1 font-normal text-violet-700">· 구두 계약이라 없습니다</span>
+            )}
+          </Label>
           <div className="flex items-center gap-2">
             <input ref={pdfInputRef} type="file" accept="application/pdf" className="hidden" onChange={handlePickPdf} />
             {canEdit && (
@@ -1133,6 +1138,15 @@ export function ContractDetailPage() {
             <Badge variant="outline" className={statusCfg.className}>
               {statusCfg.label}
             </Badge>
+            {contract.isVerbal && (
+              <Badge
+                variant="outline"
+                className="text-violet-700 border-violet-200 bg-violet-50"
+                title="구두 계약 — 실물 계약서가 없습니다. 매출·수금은 서면 계약과 똑같이 잡힙니다."
+              >
+                🗣 구두 계약
+              </Badge>
+            )}
           </div>
           <p className="text-muted-foreground text-sm">
             {contract.studentName} | {contract.schoolName} {contract.gradeAtContract || ''}
@@ -2557,6 +2571,7 @@ function ContractEditDialog({
     additionalServices: string
     address: string
     residenceCountry: string
+    isVerbal: boolean
     phone: string
     studentNameEn: string
     studentPhone: string
@@ -2584,6 +2599,7 @@ function ContractEditDialog({
     additionalServices: contract.additionalServices || '',
     address: contract.address || '',
     residenceCountry: contract.residenceCountry || '',
+    isVerbal: contract.isVerbal === true,
     studentNameEn: contract.studentNameEn || '',
     studentPhone: contract.studentPhone || '',
     studentEmail: contract.studentEmail || '',
@@ -2620,6 +2636,7 @@ function ContractEditDialog({
       additionalServices: form.additionalServices,
       address: form.address,
       residenceCountry: normalizeCountryInput(form.residenceCountry),
+      isVerbal: form.isVerbal,
       studentNameEn: form.studentNameEn,
       studentPhone: form.studentPhone,
       studentEmail: form.studentEmail,
@@ -2693,6 +2710,29 @@ function ContractEditDialog({
               {KNOWN_COUNTRIES.map(c => <option key={c} value={c} />)}
             </datalist>
             <p className="text-[11px] text-muted-foreground">{t('contracts.residenceCountryHint')}</p>
+          </div>
+          {/* 계약 형태 — 계약서가 애초에 없는 건을 '미업로드' 로 오해하지 않게 한다 */}
+          <div className="space-y-1 col-span-2">
+            <Label className="text-xs">계약 형태</Label>
+            <div className="grid grid-cols-2 gap-2">
+              {([false, true] as const).map(v => (
+                <button
+                  key={String(v)}
+                  type="button"
+                  onClick={() => setForm(f => ({ ...f, isVerbal: v }))}
+                  className={`rounded-lg border px-3 py-2 text-sm text-left transition-colors ${
+                    form.isVerbal === v
+                      ? 'border-primary bg-primary/5 font-medium'
+                      : 'border-input hover:bg-muted/50'
+                  }`}
+                >
+                  <div>{v ? '🗣 구두 계약' : '📄 서면 계약'}</div>
+                  <div className="text-[11px] font-normal text-muted-foreground">
+                    {v ? '계약서 없이 합의 (원서서비스 등)' : '실물 계약서를 씁니다'}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
           <div className="space-y-1">
             <Label className="text-xs">{t('contracts.totalContractAmount')}</Label>

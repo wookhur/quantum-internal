@@ -82,6 +82,7 @@ function mapContract(row: Record<string, unknown>): Contract {
     gradeAtContract: row.grade_at_contract as string,
     address: (row.address as string) || undefined,
     residenceCountry: (row.residence_country as string) || undefined,
+    isVerbal: row.is_verbal === true,
     phone: (row.phone as string) || undefined,
     pdfExtract: (row.pdf_extract as Contract['pdfExtract']) || undefined,
     studentNameEn: (row.student_name_en as string) || undefined,
@@ -150,6 +151,7 @@ export function useCreateContract() {
       phone?: string
       address?: string
       residenceCountry?: string
+      isVerbal?: boolean
       studentEmail?: string
       parentEmail?: string
       studentNameEn?: string
@@ -175,6 +177,7 @@ export function useCreateContract() {
       if (contract.phone) row.phone = contract.phone
       if (contract.address) row.address = contract.address
       if (contract.residenceCountry) row.residence_country = contract.residenceCountry
+      if (contract.isVerbal) row.is_verbal = true
       if (contract.studentEmail) row.student_email = contract.studentEmail
       if (contract.parentEmail) row.parent_email = contract.parentEmail
       if (contract.studentNameEn) row.student_name_en = contract.studentNameEn
@@ -229,6 +232,7 @@ export function useCreateContractFull() {
       expiryDate: string
       address?: string
       residenceCountry?: string
+      isVerbal?: boolean
       phone?: string
       studentEmail?: string
       parentEmail?: string
@@ -254,6 +258,7 @@ export function useCreateContractFull() {
       }
       if (contract.address) row.address = contract.address
       if (contract.residenceCountry) row.residence_country = contract.residenceCountry
+      if (contract.isVerbal) row.is_verbal = true
       if (contract.studentEmail) row.student_email = contract.studentEmail
       if (contract.parentEmail) row.parent_email = contract.parentEmail
       if (contract.studentNameEn) row.student_name_en = contract.studentNameEn
@@ -322,6 +327,7 @@ export function useUpdateContract() {
       contractPdfUrl?: string | null
       address?: string
       residenceCountry?: string
+      isVerbal?: boolean
       studentEmail?: string
       parentEmail?: string
       studentNameEn?: string
@@ -354,6 +360,7 @@ export function useUpdateContract() {
       if (rest.contractPdfUrl !== undefined) update.contract_pdf_url = rest.contractPdfUrl
       if (rest.address !== undefined) update.address = rest.address
       if (rest.residenceCountry !== undefined) update.residence_country = rest.residenceCountry || null
+      if (rest.isVerbal !== undefined) update.is_verbal = rest.isVerbal
       if (rest.phone !== undefined) update.phone = rest.phone
       if (rest.studentEmail !== undefined) update.student_email = rest.studentEmail || null
       if (rest.parentEmail !== undefined) update.parent_email = rest.parentEmail || null

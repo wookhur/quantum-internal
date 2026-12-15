@@ -17,9 +17,9 @@ import {
   CalendarDays, FileText, NotebookPen, Link2, Copy, Check, ExternalLink, Power,
   Sparkles, Loader2, ChevronDown, ChevronUp, Hourglass, AlertTriangle, Star, BookOpen,
   Lock, Unlock, MessageSquare, Send, Flag, PhoneCall, Compass, Users,
-  PenTool, BookText, FolderArchive, Languages, Download, Upload,
+  PenTool, BookText, FolderArchive, Languages, Download, Upload, ArrowRight,
 } from 'lucide-react'
-import { useSearchParams, useLocation } from 'react-router-dom'
+import { useSearchParams, useLocation, useNavigate } from 'react-router-dom'
 import { useT, useLanguage } from '@/i18n/LanguageContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { useCanEdit } from '@/hooks/usePermissions'
@@ -107,7 +107,7 @@ import { useConsultantPool, useConsultantName, consultantNameKey } from '@/lib/c
 import { kpiDotColor, KPI_TIERS, kpiBreakdownText } from '@/lib/kpi'
 import {
   summarizeServiceTypes, matchesServiceFilter, isFiltering, serviceFilterLabel,
-  serviceKindOf, isApplicationOnly, SERVICE_KIND_LABEL,
+  serviceKindOf, isApplicationOnly, isPaidStudent, SERVICE_KIND_LABEL,
   NO_SERVICE_FILTER,
   type ServiceFilter, type ServiceBreakdown, type ServiceKind,
 } from '@/lib/serviceType'
@@ -197,6 +197,38 @@ export function normalizeStatus(status?: string): string {
 export function isArchivedStatus(status?: string): boolean {
   const s = normalizeStatus(status)
   return s === 'finished' || s === 'canceled'
+}
+
+/**
+ * 계약관리 연동 — 학생 이름으로 계약을 찾는다. 취소가 아닌 건이 먼저, 그다음 계약일 최신.
+ * 계약서 학생명이 "김은서 Amy Kim" 처럼 합쳐져 적히는 일이 많아 부분 일치까지 본다.
+ */
+function matchContractForStudent(
+  student: { name?: string; koreanName?: string },
+  contracts: Contract[],
+): Contract | undefined {
+  const norm = (v?: string) => (v || '').replace(/\s+/g, '').toLowerCase()
+  const nm = norm(student.name)
+  const kn = norm(student.koreanName)
+  if (!nm && !kn) return undefined
+  // 정확 일치(공백/대소문자 무시) + 합쳐진 형태("김은서 Amy Kim") 대응
+  const forms = new Set([nm, kn, nm + kn, kn + nm].filter(Boolean))
+  const cands = contracts.filter(c => {
+    const sn = norm(c.studentName)
+    if (!sn) return false
+    if (forms.has(sn)) return true
+    // 계약 학생명이 학생의 (한글/영문) 전체 이름을 포함하면 매칭
+    if (kn && kn.length >= 2 && sn.includes(kn)) return true
+    if (nm && nm.length >= 3 && sn.includes(nm)) return true
+    return false
+  })
+  if (cands.length === 0) return undefined
+  return [...cands].sort((a, b) => {
+    const ac = a.status === 'cancelled' ? 1 : 0
+    const bc = b.status === 'cancelled' ? 1 : 0
+    if (ac !== bc) return ac - bc
+    return (b.contractDate || '').localeCompare(a.contractDate || '')
+  })[0]
 }
 
 function statusLabelFor(t: (k: string) => string, status?: string): string {
@@ -358,6 +390,9 @@ export function Student360Page() {
   const { user } = useAuth()
   const canEdit = useCanEdit(useLocation().pathname)
   const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
+  /** 유료 원서 학생 중 계약관리에 등록이 안 된 사람만 보기 */
+  const [noContractOnly, setNoContractOnly] = useState(false)
   const [search, setSearch] = useState('')
   const [consultantFilter, setConsultantFilter] = useState('')
   const [essayEditorFilter, setEssayEditorFilter] = useState('all')
@@ -533,8 +568,20 @@ export function Student360Page() {
     () => summarizeServiceTypes(students.filter(s => !isArchivedStatus(s.status))),
     [students],
   )
+  // 계약관리 연동: 학생 이름으로 매칭(취소 아님 우선, 계약일 최신) → 계약유형·원서지원수·계약서 자동 표시
+  const { data: allContractsForLink = [] } = useContracts()
+  // 원서서비스는 계약서를 안 쓰고 구두로 이어지는 일이 많다 — 그러면 에디터에게 나갈 돈만
+  // 잡히고 받을 돈이 아무 데도 안 잡힌다. 유료 원서 학생 중 계약이 없는 사람을 세어 둔다.
+  const appNoContractIds = useMemo(() => new Set(
+    students
+      .filter(s => isApplicationOnly(s) && isPaidStudent(s) && !isArchivedStatus(s.status)
+        && !matchContractForStudent(s, allContractsForLink))
+      .map(s => s.id),
+  ), [students, allContractsForLink])
+
   const filtered = useMemo(() => {
-    const rows = baseFiltered.filter(s => showArchive ? isArchivedStatus(s.status) : !isArchivedStatus(s.status))
+    let rows = baseFiltered.filter(s => showArchive ? isArchivedStatus(s.status) : !isArchivedStatus(s.status))
+    if (noContractOnly) rows = rows.filter(s => appNoContractIds.has(s.id))
     if (!sortByMajor) return rows.sort(compareStudentsKo)
     // 전공순: 전공 알파벳순으로 묶고, 전공이 없는 학생은 맨 뒤로. 같은 전공 안에서는 이름순.
     return rows.sort((a, b) => {
@@ -547,7 +594,7 @@ export function Student360Page() {
       }
       return compareStudentsKo(a, b)
     })
-  }, [baseFiltered, showArchive, sortByMajor])
+  }, [baseFiltered, showArchive, sortByMajor, noContractOnly, appNoContractIds])
 
   /** 희망전공 드롭다운 — 실제로 쓰이는 전공만, 인원수와 함께 알파벳순. */
   const majorOptions = useMemo(() => {
@@ -566,32 +613,10 @@ export function Student360Page() {
 
   const selected = students.find(s => s.id === selectedId) || null
 
-  // 계약관리 연동: 학생 이름으로 매칭(취소 아님 우선, 계약일 최신) → 계약유형·원서지원수·계약서 자동 표시
-  const { data: allContractsForLink = [] } = useContracts()
-  const linkedContract = useMemo(() => {
-    if (!selected) return undefined
-    const norm = (v?: string) => (v || '').replace(/\s+/g, '').toLowerCase()
-    const nm = norm(selected.name)
-    const kn = norm(selected.koreanName)
-    // 정확 일치(공백/대소문자 무시) + 합쳐진 형태("김은서 Amy Kim") 대응
-    const forms = new Set([nm, kn, nm + kn, kn + nm].filter(Boolean))
-    const cands = allContractsForLink.filter(c => {
-      const sn = norm(c.studentName)
-      if (!sn) return false
-      if (forms.has(sn)) return true
-      // 계약 학생명이 학생의 (한글/영문) 전체 이름을 포함하면 매칭
-      if (kn && kn.length >= 2 && sn.includes(kn)) return true
-      if (nm && nm.length >= 3 && sn.includes(nm)) return true
-      return false
-    })
-    if (cands.length === 0) return undefined
-    return [...cands].sort((a, b) => {
-      const ac = a.status === 'cancelled' ? 1 : 0
-      const bc = b.status === 'cancelled' ? 1 : 0
-      if (ac !== bc) return ac - bc
-      return (b.contractDate || '').localeCompare(a.contractDate || '')
-    })[0]
-  }, [selected, allContractsForLink])
+  const linkedContract = useMemo(
+    () => (selected ? matchContractForStudent(selected, allContractsForLink) : undefined),
+    [selected, allContractsForLink],
+  )
   const statusLabel = (status?: string) => {
     const o = STUDENT_STATUS_OPTIONS.find(x => x.value === normalizeStatus(status))
     return o ? t(o.labelKey) : (status || '')
@@ -728,6 +753,9 @@ export function Student360Page() {
             breakdown={serviceBreakdown}
             filter={serviceFilter}
             onChange={setServiceFilter}
+            noContractCount={appNoContractIds.size}
+            noContractOnly={noContractOnly}
+            onToggleNoContract={() => setNoContractOnly(v => !v)}
           />
         )}
         {/* 휴면 보기 — 활성·비활성 토글과 같은 바탕·글자색으로 통일. */}
@@ -778,6 +806,15 @@ export function Student360Page() {
                   {/* 두 축이라 배지도 둘이 함께 붙는다 — 장학이면서 원서인 학생이 있다 */}
                   {isApplicationOnly(s) && (
                     <Badge variant="outline" className="text-[9px] h-4 px-1 shrink-0 bg-sky-50 text-sky-700 border-sky-200">📝 원서</Badge>
+                  )}
+                  {appNoContractIds.has(s.id) && (
+                    <Badge
+                      variant="outline"
+                      className="text-[9px] h-4 px-1 shrink-0 bg-amber-100 text-amber-800 border-amber-300"
+                      title="계약관리에 등록이 없습니다 — 이 학생의 원서서비스 금액이 매출·수금에 안 잡힙니다"
+                    >
+                      ⚠ 계약 없음
+                    </Badge>
                   )}
                   {isOnPause(s, todayStr) && (
                     <Badge variant="outline" className="text-[9px] h-4 px-1 shrink-0 bg-amber-50 text-amber-700 border-amber-200">💤 {t('student360.onLeave')}</Badge>
@@ -888,6 +925,30 @@ export function Student360Page() {
           </div>
           ) : (
           <div className="space-y-4">
+            {/* 원서서비스는 계약서까지 안 쓰고 구두로 이어지는 일이 많다. 그러면 나갈 돈
+                (에디터 지급)만 잡히고 들어올 돈이 안 잡힌다 — 등록이 빠진 건을 여기서 짚는다.
+                장학생은 받을 돈이 없으니 제외한다. */}
+            {isApplicationOnly(selected) && isPaidStudent(selected)
+              && !isArchivedStatus(selected.status) && !linkedContract && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 flex items-start gap-2">
+                <AlertTriangle className="size-4 mt-0.5 shrink-0" />
+                <div className="space-y-1">
+                  <div className="font-medium">계약관리에 등록되지 않았습니다</div>
+                  <div className="text-[12px] leading-relaxed">
+                    이 학생의 원서서비스 금액이 <b>매출·수금·미수금 어디에도 안 잡힙니다.</b>{' '}
+                    계약서를 안 쓰셨다면 계약관리에서 <b>「🗣 구두 계약」</b> 으로 등록해 두시면 됩니다.
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 text-xs mt-1 bg-white"
+                    onClick={() => navigate('/consulting/clients')}
+                  >
+                    계약관리로 가기 <ArrowRight className="size-3" />
+                  </Button>
+                </div>
+              </div>
+            )}
             <ProfileSection student={selected} linkedContract={linkedContract} onDeleted={() => setSelectedId(null)} createdBy={user?.id} canEdit={canEdit} />
             {/* 계약 전 콜드콜 기록을 이어 보고 계약 후 상담을 적는 자리.
                 리드 연결은 service_students.lead_id 가 먼저, 없으면 연결된 계약의 lead_id 로 되돌아간다. */}
@@ -3478,10 +3539,14 @@ function IssueReportItem({ issue, studentId, userId, userName, isAdmin, canEdit,
  * 칸을 누르면 그 조합만, 줄·칸 머리를 누르면 그 축 전부를 본다. 같은 것을 다시
  * 누르면 풀린다 — 한번 좁히면 못 돌아가는 화면은 결국 안 쓰게 된다.
  */
-function ServiceTypePanel({ breakdown, filter, onChange }: {
+function ServiceTypePanel({ breakdown, filter, onChange, noContractCount, noContractOnly, onToggleNoContract }: {
   breakdown: ServiceBreakdown
   filter: ServiceFilter
   onChange: (f: ServiceFilter) => void
+  /** 유료 원서 학생 중 계약관리에 등록이 안 된 사람 수 — 받을 돈이 아무 데도 안 잡힌 건 */
+  noContractCount: number
+  noContractOnly: boolean
+  onToggleNoContract: () => void
 }) {
   const b = breakdown
   const on = (a: ServiceFilter, want: ServiceFilter) => a.kind === want.kind && a.cost === want.cost
@@ -3533,6 +3598,22 @@ function ServiceTypePanel({ breakdown, filter, onChange }: {
           className="mt-1.5 w-full rounded-md border border-gray-900 bg-white py-1 font-semibold text-gray-900"
         >
           {serviceFilterLabel(filter)} 만 보는 중 ✕
+        </button>
+      )}
+      {/* 유료 원서 학생인데 계약이 없다 = 에디터에게 나갈 돈만 잡히고 받을 돈이 안 잡힌 건.
+          숫자만 보여 주면 누구인지 찾느라 전부 눌러 봐야 하니 바로 걸러 보게 한다. */}
+      {(noContractCount > 0 || noContractOnly) && (
+        <button
+          type="button"
+          onClick={onToggleNoContract}
+          className={`mt-1.5 w-full rounded-md border py-1 font-medium transition-colors ${
+            noContractOnly
+              ? 'border-amber-600 bg-white font-semibold text-amber-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+          }`}
+          title="유료 원서서비스 학생인데 계약관리에 등록이 없습니다 — 매출·수금에 안 잡힙니다"
+        >
+          ⚠ 계약 미등록 원서 {noContractCount}명{noContractOnly ? ' 만 보는 중 ✕' : ''}
         </button>
       )}
     </div>
