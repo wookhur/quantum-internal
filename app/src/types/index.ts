@@ -1,4 +1,5 @@
 import type { DiaryTranslations } from '@/lib/diaryTranslation'
+import type { ServiceKind } from '@/lib/serviceType'
 
 // ============ USER & AUTH ============
 export type UserRole = 'admin' | 'c_level' | 'account' | 'sales_manager' | 'service_manager' | 'marketing_manager' | 'consultant' | 'freelancer' | 'external'
@@ -587,6 +588,13 @@ export interface ServiceStudent {
   /** 장학생 — 서비스는 제공하지만 무료로 진행하는 학생.
    *  계약관리에 계약 내역이 없는 것이 정상이므로, 누락으로 오해하지 않도록 표시한다. */
   scholarship?: boolean
+  /**
+   * 무슨 서비스를 받는가 — 컨설팅(기본) / 원서서비스만.
+   *
+   * `scholarship`(유료냐 무료냐)과는 **다른 축**이다. 장학생이면서 원서만 하는
+   * 학생이 실제로 있어서, 둘을 한 칸에 모으면 그런 학생을 적을 수가 없다.
+   */
+  serviceType?: ServiceKind
   paused?: boolean          // 휴면(여행·휴가 등 일시 부재) — 2회 미팅 요건·관리비 청구 제외
   pauseReason?: string
   pauseReturnDate?: string   // 복귀예정일(안내용)

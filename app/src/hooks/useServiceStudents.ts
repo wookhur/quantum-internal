@@ -50,6 +50,7 @@ function mapStudent(row: Record<string, unknown>): ServiceStudent {
     endDate: (row.end_date as string) || undefined,
     status: (row.status as string) || undefined,
     scholarship: !!row.scholarship,
+    serviceType: (row.service_type as string) === 'application' ? 'application' : 'consulting',
     paused: !!row.paused,
     pauseReason: (row.pause_reason as string) || undefined,
     pauseReturnDate: (row.pause_return_date as string) || undefined,
@@ -175,6 +176,7 @@ export function useCreateServiceStudent() {
       endDate?: string
       status?: string
       scholarship?: boolean
+      serviceType?: 'consulting' | 'application'
       notes?: string
       acceptedUni?: string
       address?: string
@@ -211,6 +213,7 @@ export function useCreateServiceStudent() {
         // 장학생일 때만 보낸다(기본값 false는 DB가 채움). 마이그레이션 전 배포에서도
         // 일반 학생 등록은 계속 되도록 하기 위함.
         ...(s.scholarship ? { scholarship: true } : {}),
+        service_type: s.serviceType || 'consulting',
         notes: s.notes,
         accepted_uni: s.acceptedUni,
         address: s.address,
@@ -259,6 +262,7 @@ export function useUpdateServiceStudent() {
       endDate?: string | null
       status?: string
       scholarship?: boolean
+      serviceType?: 'consulting' | 'application'
       paused?: boolean
       pauseReason?: string
       pauseReturnDate?: string
@@ -302,6 +306,7 @@ export function useUpdateServiceStudent() {
       if (rest.endDate !== undefined) update.end_date = rest.endDate
       if (rest.status !== undefined) update.status = rest.status
       if (rest.scholarship !== undefined) update.scholarship = rest.scholarship
+      if (rest.serviceType !== undefined) update.service_type = rest.serviceType
       if (rest.paused !== undefined) update.paused = rest.paused
       if (rest.pauseReason !== undefined) update.pause_reason = rest.pauseReason || null
       if (rest.pauseReturnDate !== undefined) update.pause_return_date = rest.pauseReturnDate || null

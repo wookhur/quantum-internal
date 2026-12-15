@@ -1,5 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+// 집계 자체는 순수 함수라 lib 에 둔다. 여기서 다시 내보내는 건 부르는 쪽이
+// '원서 관련은 이 파일' 로 알고 쓰고 있어서다.
+export { tallyApplications, ADMITTED_STATUS, REJECTED_STATUS, WAITLIST_STATUS } from '@/lib/applicationTally'
+export type { AppTally } from '@/lib/applicationTally'
 
 // 원서 지원상태 · 지원유형 옵션 (드롭다운)
 export const APPLICATION_STATUSES = ['준비중', '제출완료', '합격', '불합격', '대기(WL)', '지원안함'] as const
@@ -43,6 +47,34 @@ export function useStudentApplications(studentId?: string) {
   })
 }
 
+/**
+ * 모든 학생의 원서를 한 번에.
+ *
+ * 목록에서 학생마다 따로 불러오면 쉰 번 넘게 왕복한다. 목록은 '몇 개 썼고 몇 개
+ * 붙었나' 만 필요하므로 한 번 받아 학생별로 나눈다.
+ */
+export function useAllStudentApplications(enabled = true) {
+  return useQuery({
+    queryKey: ['student_applications', 'all'],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('student_applications')
+        .select('*')
+        .order('sort_order', { ascending: true })
+      if (error) throw error
+      const rows = (data || []).map(r => mapApp(r as Record<string, unknown>))
+      const byStudent = new Map<string, StudentApplication[]>()
+      for (const a of rows) {
+        const list = byStudent.get(a.studentId)
+        if (list) list.push(a)
+        else byStudent.set(a.studentId, [a])
+      }
+      return byStudent
+    },
+  })
+}
+
 export function useUpsertStudentApplication() {
   const qc = useQueryClient()
   return useMutation({
@@ -65,7 +97,8 @@ export function useUpsertStudentApplication() {
         return (data as { id: string }).id
       }
     },
-    onSuccess: (_d, v) => qc.invalidateQueries({ queryKey: ['student_applications', v.studentId] }),
+    // 'all'(목록 요약)까지 함께 되살린다 — 학생별 키만 지우면 목록 숫자가 그대로 남는다
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['student_applications'] }),
   })
 }
 
@@ -76,6 +109,7 @@ export function useDeleteStudentApplication() {
       const { error } = await supabase.from('student_applications').delete().eq('id', id)
       if (error) throw error
     },
-    onSuccess: (_d, v) => qc.invalidateQueries({ queryKey: ['student_applications', v.studentId] }),
+    // 'all'(목록 요약)까지 함께 되살린다 — 학생별 키만 지우면 목록 숫자가 그대로 남는다
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['student_applications'] }),
   })
 }

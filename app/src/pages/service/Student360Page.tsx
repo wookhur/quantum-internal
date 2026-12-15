@@ -72,6 +72,7 @@ import {
 import { useContracts, useReadContractPdf } from '@/hooks/useContracts'
 import {
   useStudentApplications, useUpsertStudentApplication, useDeleteStudentApplication,
+  useAllStudentApplications, tallyApplications,
   APPLICATION_STATUSES, APPLICATION_TYPES, type StudentApplication,
 } from '@/hooks/useStudentApplications'
 import type { Contract, MeetingStatus } from '@/types'
@@ -104,6 +105,12 @@ import { createNotificationsForUsers } from '@/hooks/useUserNotifications'
 // Consultant pool + helpers (shared with KPI page)
 import { useConsultantPool, useConsultantName, consultantNameKey } from '@/lib/consultants'
 import { kpiDotColor, KPI_TIERS, kpiBreakdownText } from '@/lib/kpi'
+import {
+  summarizeServiceTypes, matchesServiceFilter, isFiltering, serviceFilterLabel,
+  serviceKindOf, isApplicationOnly, SERVICE_KIND_LABEL,
+  NO_SERVICE_FILTER,
+  type ServiceFilter, type ServiceBreakdown, type ServiceKind,
+} from '@/lib/serviceType'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useStudentKpis, KPI_MAX } from '@/hooks/useConsultantKpis'
 import { useStudentStatusFlags } from '@/hooks/useServiceDashboard'
@@ -362,7 +369,9 @@ export function Student360Page() {
   const [sortByMajor, setSortByMajor] = useState(false)
   const [showArchive, setShowArchive] = useState(false)
   const [pausedOnly, setPausedOnly] = useState(false)
-  const [scholarshipOnly, setScholarshipOnly] = useState(false)
+  // 분류 필터는 두 축이다 — 서비스 종류(컨설팅·원서)와 비용(유료·장학).
+  // 장학생이면서 원서만 하는 학생이 있어서 한 축으로는 못 거른다.
+  const [serviceFilter, setServiceFilter] = useState<ServiceFilter>(NO_SERVICE_FILTER)
   const [selectedId, setSelectedId] = useState<string | null>(searchParams.get('student'))
 
   // Keep ?student= in the URL in sync so links from the KPI page (and back/forward) work.
@@ -401,6 +410,8 @@ export function Student360Page() {
   }, [isMentorOnly, mentorUser, gateAssignments])
   const { data: studentKpis = {} } = useStudentKpis()
   const statusFlags = useStudentStatusFlags()
+  // 목록 요약용: 전 학생 원서를 한 번에 받아 학생별로 나눠 둔다
+  const { data: appsByStudent } = useAllStudentApplications()
   const consultantPool = useConsultantPool()
   const consultantName = useConsultantName()
   const { data: heldByStudent } = useHeldMeetingsByStudent()
@@ -476,7 +487,7 @@ export function Student360Page() {
     return students.filter(s => {
       if (mentorStudentIds && !mentorStudentIds.has(s.id)) return false
       if (pausedOnly && !isOnPause(s, today)) return false
-      if (scholarshipOnly && !s.scholarship) return false
+      if (!matchesServiceFilter(s, serviceFilter)) return false
       if (filterName && consultantName(s.assignedConsultant) !== filterName) return false
       if (essayEditorFilter !== 'all' && (s.essayEditor || '') !== essayEditorFilter) return false
       if (gradeFilter !== 'all' && gradeBucket(s.grade) !== gradeFilter) return false
@@ -495,7 +506,7 @@ export function Student360Page() {
         (s.parentName || '').toLowerCase().includes(q)
       )
     })
-  }, [students, search, filterName, consultantName, gradeFilter, essayEditorFilter, ecPartnerFilter, ecPartnersByStudent, regionFilter, regionByStudent, majorFilter, pausedOnly, scholarshipOnly, mentorStudentIds])
+  }, [students, search, filterName, consultantName, gradeFilter, essayEditorFilter, ecPartnerFilter, ecPartnersByStudent, regionFilter, regionByStudent, majorFilter, pausedOnly, serviceFilter, mentorStudentIds])
   const archiveCount = useMemo(() => baseFiltered.filter(s => isArchivedStatus(s.status)).length, [baseFiltered])
   const activeCount = baseFiltered.length - archiveCount
 
@@ -517,7 +528,11 @@ export function Student360Page() {
 
   const todayStr = todayKST()
   const pausedCount = useMemo(() => students.filter(s => isOnPause(s, todayStr) && !isArchivedStatus(s.status)).length, [students, todayStr])
-  const scholarshipCount = useMemo(() => students.filter(s => s.scholarship && !isArchivedStatus(s.status)).length, [students])
+  /** 분류 2×2 — 활성 학생만. 아카이브까지 세면 목록 인원수와 합이 안 맞는다. */
+  const serviceBreakdown = useMemo(
+    () => summarizeServiceTypes(students.filter(s => !isArchivedStatus(s.status))),
+    [students],
+  )
   const filtered = useMemo(() => {
     const rows = baseFiltered.filter(s => showArchive ? isArchivedStatus(s.status) : !isArchivedStatus(s.status))
     if (!sortByMajor) return rows.sort(compareStudentsKo)
@@ -705,18 +720,19 @@ export function Student360Page() {
             {t('student360.archiveTab')} ({archiveCount})
           </button>
         </div>
-        {/* 장학생 / 휴면 보기 — 활성·비활성 토글과 같은 바탕·글자색으로 통일.
-            네 버튼 모두 흰 바탕이고, 고른 쪽만 글자를 진하게 + 테두리로 표시한다. */}
-        {!showArchive && (scholarshipCount > 0 || pausedCount > 0) && (
+        {/* 분류 2×2 — 서비스 종류(세로) × 비용(가로).
+            세 칸짜리 탭으로 만들면 '장학이면서 원서' 인 학생이 두 탭에 겹쳐 들어가
+            숫자를 더해도 전체가 안 나온다. 칸을 더하면 줄이, 줄을 더하면 전체가 된다. */}
+        {!showArchive && (
+          <ServiceTypePanel
+            breakdown={serviceBreakdown}
+            filter={serviceFilter}
+            onChange={setServiceFilter}
+          />
+        )}
+        {/* 휴면 보기 — 활성·비활성 토글과 같은 바탕·글자색으로 통일. */}
+        {!showArchive && pausedCount > 0 && (
           <div className="mb-2 flex gap-2 text-xs">
-            {scholarshipCount > 0 && (
-              <button
-                onClick={() => setScholarshipOnly(v => !v)}
-                className={`flex-1 py-1.5 rounded-md border transition-colors ${scholarshipOnly ? 'bg-white border-gray-900 text-gray-900 font-semibold' : 'text-gray-600 font-medium hover:bg-gray-50'}`}
-              >
-                🎓 {t('student360.scholarshipOnly')} ({scholarshipCount}){scholarshipOnly ? ' ✕' : ''}
-              </button>
-            )}
             {pausedCount > 0 && (
               <button
                 onClick={() => setPausedOnly(v => !v)}
@@ -759,6 +775,10 @@ export function Student360Page() {
                   {s.scholarship && (
                     <Badge variant="outline" className="text-[9px] h-4 px-1 shrink-0 bg-violet-50 text-violet-700 border-violet-200">🎓 {t('student360.scholarship')}</Badge>
                   )}
+                  {/* 두 축이라 배지도 둘이 함께 붙는다 — 장학이면서 원서인 학생이 있다 */}
+                  {isApplicationOnly(s) && (
+                    <Badge variant="outline" className="text-[9px] h-4 px-1 shrink-0 bg-sky-50 text-sky-700 border-sky-200">📝 원서</Badge>
+                  )}
                   {isOnPause(s, todayStr) && (
                     <Badge variant="outline" className="text-[9px] h-4 px-1 shrink-0 bg-amber-50 text-amber-700 border-amber-200">💤 {t('student360.onLeave')}</Badge>
                   )}
@@ -777,6 +797,9 @@ export function Student360Page() {
                       {consultantName(s.assignedConsultant)}
                     </span>
                   )}
+                  {/* 관리지수는 정기 미팅 수가 기준이라 원서서비스 학생에게는 뜻이 없다.
+                      회색 점이라도 늘 떠 있으면 '미달' 로 읽혀 진짜 경고까지 같이 무시된다. */}
+                  {!isApplicationOnly(s) && (
                   <Popover>
                     <PopoverTrigger
                       onClick={(e) => e.stopPropagation()}
@@ -796,6 +819,7 @@ export function Student360Page() {
                       </div>
                     </PopoverContent>
                   </Popover>
+                  )}
                 </div>
                 {s.status && (
                   <Badge variant="outline" className={`text-[10px] shrink-0 ${isArchivedStatus(s.status) ? (normalizeStatus(s.status) === 'canceled' ? 'text-red-600 border-red-200' : 'text-gray-500 border-gray-300') : ''}`}>{statusLabel(s.status)}</Badge>
@@ -808,6 +832,20 @@ export function Student360Page() {
                   <span className="ml-1.5 text-blue-600">· {canonicalMajor(s.majorDetail)}</span>
                 )}
               </div>
+              {/* 원서서비스 학생 카드는 '몇 개 썼고 몇 개 붙었나' 가 핵심이다.
+                  컨설팅 학생의 미팅 진행도 자리에 같은 무게로 둔다. */}
+              {isApplicationOnly(s) && (() => {
+                const tal = tallyApplications(appsByStudent?.get(s.id) || [])
+                return (
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px]">
+                    <span className="text-sky-700">원서 {tal.filled}개</span>
+                    {tal.admitted > 0 && <span className="font-semibold text-emerald-600">합격 {tal.admitted}</span>}
+                    {tal.rejected > 0 && <span className="text-gray-400">불합격 {tal.rejected}</span>}
+                    {tal.waitlisted > 0 && <span className="text-amber-600">대기 {tal.waitlisted}</span>}
+                    {s.essayEditor && <span className="truncate text-muted-foreground">✏️ {s.essayEditor}</span>}
+                  </div>
+                )
+              })()}
               {(() => {
                 const { completed, noShow, target, currentYear, past } = meetingProgressFor(s)
                 return (
@@ -1073,6 +1111,7 @@ function ProfileSection({ student, linkedContract, onDeleted, createdBy, canEdit
         <Field icon={<Phone className="size-4" />} label={t('student360.contact')} value={student.contact} />
         <Field icon={<UserIcon className="size-4" />} label={t('student360.parentName')} value={student.parentName} />
         <Field icon={<Phone className="size-4" />} label={t('student360.parentPhone')} value={student.parentPhone} />
+        <Field label="받는 서비스" value={`${isApplicationOnly(student) ? '📝 ' : ''}${SERVICE_KIND_LABEL[serviceKindOf(student)]}${student.scholarship ? ' · 🎓 장학' : ''}`} />
         <Field label={t('student360.nationality')} value={student.nationality} />
         <Field label={t('student360.region')} value={regionFieldText(student)} />
         <Field label={t('student360.grade')} value={student.grade} />
@@ -1862,7 +1901,7 @@ function ApplicationSlots({ studentId, count, canEdit }: { studentId: string; co
         {apps.map((a, i) => <AppRow key={a.id} studentId={studentId} app={a} index={i} canEdit={canEdit} />)}
         {Array.from({ length: emptyCount }).map((_, i) => <AppRow key={`empty-${i}`} studentId={studentId} index={apps.length + i} canEdit={canEdit} />)}
         {totalSlots === 0 && (
-          <p className="text-xs text-muted-foreground">계약관리에서 <b>원서지원수</b>를 입력하면 칸이 자동 생성됩니다. 아래 버튼으로 직접 추가할 수도 있습니다.</p>
+          <p className="text-xs text-muted-foreground">학생정보(또는 계약서)의 <b>원서지원수</b>를 입력하면 칸이 자동 생성됩니다. 계약이 없어도 됩니다 — 아래 버튼으로 직접 추가하셔도 좋습니다.</p>
         )}
       </div>
       {canEdit && (
@@ -3432,6 +3471,74 @@ function IssueReportItem({ issue, studentId, userId, userName, isAdmin, canEdit,
   )
 }
 
+// ────────────────────────── 분류 2×2 ──────────────────────────
+/**
+ * 서비스 종류(세로) × 비용(가로) 네 칸.
+ *
+ * 칸을 누르면 그 조합만, 줄·칸 머리를 누르면 그 축 전부를 본다. 같은 것을 다시
+ * 누르면 풀린다 — 한번 좁히면 못 돌아가는 화면은 결국 안 쓰게 된다.
+ */
+function ServiceTypePanel({ breakdown, filter, onChange }: {
+  breakdown: ServiceBreakdown
+  filter: ServiceFilter
+  onChange: (f: ServiceFilter) => void
+}) {
+  const b = breakdown
+  const on = (a: ServiceFilter, want: ServiceFilter) => a.kind === want.kind && a.cost === want.cost
+  const cell = (kind: ServiceKind | 'all', cost: ServiceFilter['cost'], n: number, label?: string) => {
+    const want: ServiceFilter = { kind, cost }
+    const active = on(filter, want)
+    return (
+      <button
+        type="button"
+        disabled={n === 0 && !active}
+        onClick={() => onChange(active ? NO_SERVICE_FILTER : want)}
+        className={`rounded-md border px-1 py-1 text-center transition-colors disabled:opacity-40 ${
+          active ? 'border-gray-900 bg-white font-semibold text-gray-900' : 'text-gray-600 hover:bg-gray-50'
+        }`}
+        title={n === 0 ? '해당 학생 없음' : `${label || ''} ${n}명만 보기`}
+      >
+        <span className="tabular-nums">{n}</span>
+      </button>
+    )
+  }
+
+  return (
+    <div className="mb-2 rounded-lg border p-2 text-[11px]">
+      <div className="grid grid-cols-[auto_1fr_1fr_1fr] gap-1">
+        <span />
+        <span className="text-center font-medium text-gray-500">유료</span>
+        <span className="text-center font-medium text-gray-500">🎓 장학</span>
+        <span className="text-center font-medium text-gray-500">계</span>
+
+        <span className="self-center pr-1 font-medium text-gray-600">컨설팅</span>
+        {cell('consulting', 'paid', b.cells['consulting-paid'], '유료 컨설팅')}
+        {cell('consulting', 'scholarship', b.cells['consulting-scholarship'], '장학 컨설팅')}
+        {cell('consulting', 'all', b.byKind.consulting, '컨설팅')}
+
+        <span className="self-center pr-1 font-medium text-gray-600">📝 원서</span>
+        {cell('application', 'paid', b.cells['application-paid'], '유료 원서서비스')}
+        {cell('application', 'scholarship', b.cells['application-scholarship'], '장학 원서서비스')}
+        {cell('application', 'all', b.byKind.application, '원서서비스')}
+
+        <span className="self-center pr-1 font-medium text-gray-500">계</span>
+        {cell('all', 'paid', b.paid, '유료')}
+        {cell('all', 'scholarship', b.scholarship, '장학')}
+        <span className="self-center text-center font-semibold tabular-nums text-gray-700">{b.total}</span>
+      </div>
+      {isFiltering(filter) && (
+        <button
+          type="button"
+          onClick={() => onChange(NO_SERVICE_FILTER)}
+          className="mt-1.5 w-full rounded-md border border-gray-900 bg-white py-1 font-semibold text-gray-900"
+        >
+          {serviceFilterLabel(filter)} 만 보는 중 ✕
+        </button>
+      )}
+    </div>
+  )
+}
+
 // ────────────────────────── Student create/edit dialog ──────────────────────────
 function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
   student?: ServiceStudent
@@ -3474,6 +3581,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
     endDate: student?.endDate || '',
     status: student?.status || '',
     scholarship: !!student?.scholarship,
+    serviceType: serviceKindOf(student) as ServiceKind,
     notes: student?.notes || '',
     acceptedUni: student?.acceptedUni || '',
     address: student?.address || '',
@@ -3510,6 +3618,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
       majorDetail: form.majorDetail || undefined,
       contractType: form.contractType,   // 빈 문자열도 그대로 보낸다 — 지우기가 되게
       applicationCount: form.applicationCount ? Number(form.applicationCount) : undefined,
+      serviceType: form.serviceType,
       additionalServices: form.additionalServices || undefined,
       communicationPlatform: form.communicationPlatform || undefined,
       preferredLanguage: form.preferredLanguage || undefined,
@@ -3565,6 +3674,35 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
           <DialogTitle>{student ? t('student360.editStudent') : t('student360.newStudent')}</DialogTitle>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto pr-1">
+          {/* 분류를 맨 위에서 고른다 — 아래 칸의 구성이 여기서 갈리므로,
+              뒤에 두면 다 적고 난 뒤에 칸이 사라지거나 나타난다. */}
+          <div className="col-span-2 rounded-lg border border-input p-2.5">
+            <Label className="text-xs font-medium">받는 서비스</Label>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              {(['consulting', 'application'] as ServiceKind[]).map(k => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setForm(f => ({ ...f, serviceType: k }))}
+                  className={`rounded-md border py-1.5 text-xs transition-colors ${
+                    form.serviceType === k
+                      ? 'border-gray-900 bg-white font-semibold text-gray-900'
+                      : 'text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  {k === 'application' ? '📝 ' : ''}{SERVICE_KIND_LABEL[k]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
+              {form.serviceType === 'application'
+                ? '원서만 맡는 학생입니다. 정기 미팅·관리지수를 쓰지 않으므로 담당 컨설턴트·계약 유형·미팅 일정은 묻지 않습니다. 계약서 없이 추가하셔도 됩니다.'
+                : '정기 미팅을 포함한 컨설팅을 받는 학생입니다.'}
+            </p>
+            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+              장학생 여부는 아래에서 따로 고릅니다 — <b>장학생이면서 원서만</b> 하는 경우도 있어 둘을 따로 둡니다.
+            </p>
+          </div>
           <LabeledInput label={`${t('student360.name')} *`} value={form.name} onChange={v => set('name', v)} />
           <LabeledInput label={t('student360.koreanName')} value={form.koreanName} onChange={v => set('koreanName', v)} />
           <LabeledInput label="생일 (Birthday)" value={form.birthDate} onChange={v => set('birthDate', v)} type="date" />
@@ -3577,6 +3715,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
           <LabeledInput label={t('student360.region')} value={form.region} onChange={v => set('region', v)} />
           <LabeledInput label={t('student360.grade')} value={form.grade} onChange={v => set('grade', v)} />
           <LabeledInput label={t('student360.school')} value={form.school} onChange={v => set('school', v)} />
+          {form.serviceType !== 'application' && (
           <div>
             <Label className="text-xs">{t('student360.consultant')}</Label>
             <select value={form.assignedConsultant} onChange={e => set('assignedConsultant', e.target.value)}
@@ -3588,6 +3727,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
               )}
             </select>
           </div>
+          )}
           <div>
             <Label className="text-xs">{t('student360.essayEditor')}</Label>
             <select value={form.essayEditor} onChange={e => set('essayEditor', e.target.value)}
@@ -3632,7 +3772,9 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
             </div>
           </div>
           <LabeledInput label={t('student360.majors')} value={form.majors} onChange={v => set('majors', v)} />
-          <LabeledInput label={t('student360.contractType')} value={form.contractType} onChange={v => set('contractType', v)} />
+          {form.serviceType !== 'application' && (
+            <LabeledInput label={t('student360.contractType')} value={form.contractType} onChange={v => set('contractType', v)} />
+          )}
           <LabeledInput label={t('student360.applicationCount')} value={form.applicationCount} onChange={v => set('applicationCount', v)} />
           <div className="col-span-2">
             <LabeledInput label={t('student360.additionalServices')} value={form.additionalServices} onChange={v => set('additionalServices', v)} />
@@ -3690,6 +3832,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
             <Label className="text-xs">{t('student360.address')}</Label>
             <Input value={form.address} onChange={e => set('address', e.target.value)} />
           </div>
+          {form.serviceType !== 'application' && (
           <div className="col-span-2">
             <Label className="text-xs">{t('student360.regularMeetingSchedule')}</Label>
             <div className="grid grid-cols-3 gap-2 mt-1">
@@ -3719,6 +3862,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
               </Select>
             </div>
           </div>
+          )}
           <div className="col-span-2">
             <Label className="text-xs">{t('student360.notes')}</Label>
             <Textarea value={form.notes} onChange={e => set('notes', e.target.value)} rows={3} />
