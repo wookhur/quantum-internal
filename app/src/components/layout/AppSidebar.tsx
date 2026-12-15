@@ -30,6 +30,7 @@ import {
   Wallet,
   Clock,
   UserSearch,
+  PenTool,
   MessageSquare,
   Settings,
   Receipt,
@@ -105,6 +106,7 @@ export const NAV_SECTIONS: { titleKey: TranslationKeys; module: FeatureModule; i
     items: [
       { labelKey: 'nav.serviceDashboard', to: '/service/dashboard', icon: LayoutDashboard },
       { labelKey: 'nav.student360', to: '/service/student-360', icon: UserSearch },
+      { labelKey: 'nav.applicationStatus', to: '/service/applications', icon: PenTool },
       { labelKey: 'nav.weeklyReport', to: '/service/weekly-report', icon: FileText },
     ],
   },

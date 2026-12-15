@@ -70,6 +70,7 @@ import {
   essayEndMonth, essayMonthCount, essayPaidThrough, type EssayPlan,
 } from '@/hooks/useEssayPlans'
 import { useContracts, useReadContractPdf } from '@/hooks/useContracts'
+import { matchContractForStudent } from '@/lib/studentContractMatch'
 import {
   useStudentApplications, useUpsertStudentApplication, useDeleteStudentApplication,
   useAllStudentApplications, tallyApplications,
@@ -197,38 +198,6 @@ export function normalizeStatus(status?: string): string {
 export function isArchivedStatus(status?: string): boolean {
   const s = normalizeStatus(status)
   return s === 'finished' || s === 'canceled'
-}
-
-/**
- * 계약관리 연동 — 학생 이름으로 계약을 찾는다. 취소가 아닌 건이 먼저, 그다음 계약일 최신.
- * 계약서 학생명이 "김은서 Amy Kim" 처럼 합쳐져 적히는 일이 많아 부분 일치까지 본다.
- */
-function matchContractForStudent(
-  student: { name?: string; koreanName?: string },
-  contracts: Contract[],
-): Contract | undefined {
-  const norm = (v?: string) => (v || '').replace(/\s+/g, '').toLowerCase()
-  const nm = norm(student.name)
-  const kn = norm(student.koreanName)
-  if (!nm && !kn) return undefined
-  // 정확 일치(공백/대소문자 무시) + 합쳐진 형태("김은서 Amy Kim") 대응
-  const forms = new Set([nm, kn, nm + kn, kn + nm].filter(Boolean))
-  const cands = contracts.filter(c => {
-    const sn = norm(c.studentName)
-    if (!sn) return false
-    if (forms.has(sn)) return true
-    // 계약 학생명이 학생의 (한글/영문) 전체 이름을 포함하면 매칭
-    if (kn && kn.length >= 2 && sn.includes(kn)) return true
-    if (nm && nm.length >= 3 && sn.includes(nm)) return true
-    return false
-  })
-  if (cands.length === 0) return undefined
-  return [...cands].sort((a, b) => {
-    const ac = a.status === 'cancelled' ? 1 : 0
-    const bc = b.status === 'cancelled' ? 1 : 0
-    if (ac !== bc) return ac - bc
-    return (b.contractDate || '').localeCompare(a.contractDate || '')
-  })[0]
 }
 
 function statusLabelFor(t: (k: string) => string, status?: string): string {
