@@ -214,9 +214,16 @@ function ecSalesCustomVal(stored?: string) {
   if (!stored) return ''
   return (EC_SALES_PRESETS as readonly string[]).includes(stored) ? '' : stored
 }
-function ecSalesFinal(select: string, custom: string): string | undefined {
-  if (!select) return undefined
-  return select === '직접입력' ? (custom.trim() || undefined) : select
+/**
+ * 드롭다운에서 「비움」을 고르는 값. SelectItem 은 빈 문자열을 값으로 못 받아서
+ * 따로 둔다 — 이게 없으면 한 번 고른 담당자를 다시 뺄 방법이 아예 없다.
+ */
+const NONE_OPTION = '__none__'
+
+/** 비어 있으면 `null` — `undefined` 로 돌려주면 수정 때 '안 건드림' 이 돼 안 지워진다. */
+function ecSalesFinal(select: string, custom: string): string | null {
+  if (!select) return null
+  return select === '직접입력' ? (custom.trim() || null) : select
 }
 
 /** 미팅 상태 드롭다운. 자주 쓰는 '진행 완료'와 '노쇼'를 위에 둔다. */
@@ -1791,14 +1798,16 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
       : form.refund === 'requested'
         ? { refundStatus: 'requested' as const, refundDate: activity?.refundDate || todayKST(), refundReason: form.refundReason || null }
         : { refundStatus: null, refundAmount: null, refundDate: null, refundReason: null }
+    // 빈 칸은 null 로 보낸다. undefined 로 보내면 수정 때 '안 건드림' 이 돼
+    // 지운 값이 되살아난다 — 기여자 2 를 비워도 예전 이름이 남던 건이 이것이다.
     const payload = {
       studentId,
-      partner: form.partner || undefined,
-      serviceMonth: form.serviceMonth || undefined,
-      periodStart: form.periodStart || undefined,
-      periodEnd: form.periodEnd || undefined,
-      program: form.program || undefined,
-      billedAmount: form.billed ? Number(form.billed) : undefined,
+      partner: form.partner || null,
+      serviceMonth: form.serviceMonth || null,
+      periodStart: form.periodStart || null,
+      periodEnd: form.periodEnd || null,
+      program: form.program || null,
+      billedAmount: form.billed ? Number(form.billed) : null,
       currency: form.currency,
       salesContributor1: ecSalesFinal(form.sc1Select, form.sc1Custom),
       salesContributor2: ecSalesFinal(form.sc2Select, form.sc2Custom),
@@ -1949,9 +1958,13 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
           {/* Sales Contributor 1 */}
           <div>
             <Label className="text-xs">Sales Contributor 1</Label>
-            <Select value={form.sc1Select || null} onValueChange={v => set('sc1Select', v)}>
+            <Select
+              value={form.sc1Select || null}
+              onValueChange={v => set('sc1Select', v === NONE_OPTION ? '' : v)}
+            >
               <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
               <SelectContent>
+                <SelectItem value={NONE_OPTION}>— 없음</SelectItem>
                 {EC_SALES_PRESETS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                 <SelectItem value="직접입력">{t('student360.customInput')}</SelectItem>
               </SelectContent>
@@ -1968,9 +1981,13 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
           {/* Sales Contributor 2 */}
           <div>
             <Label className="text-xs">Sales Contributor 2</Label>
-            <Select value={form.sc2Select || null} onValueChange={v => set('sc2Select', v)}>
+            <Select
+              value={form.sc2Select || null}
+              onValueChange={v => set('sc2Select', v === NONE_OPTION ? '' : v)}
+            >
               <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
               <SelectContent>
+                <SelectItem value={NONE_OPTION}>— 없음</SelectItem>
                 {EC_SALES_PRESETS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                 <SelectItem value="직접입력">{t('student360.customInput')}</SelectItem>
               </SelectContent>
@@ -3077,7 +3094,7 @@ function AcademicSupportSection({ studentId, createdBy, canEdit }: { studentId: 
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">금액</p>
-                <p className="font-medium">{item.billedAmount != null ? `₩${item.billedAmount.toLocaleString()}` : '—'}</p>
+                <p className="font-medium">{item.billedAmount != null ? formatCurrency(item.billedAmount, item.currency === 'USD' ? 'USD' : 'KRW') : '—'}</p>
               </div>
             </div>
             {(item.salesContributor1 || item.salesContributor2) && (
@@ -3089,7 +3106,7 @@ function AcademicSupportSection({ studentId, createdBy, canEdit }: { studentId: 
             {item.refundStatus && (item.refundReason || item.refundAmount != null) && (
               <div className={`rounded-md border px-2.5 py-1.5 text-xs ${item.refundStatus === 'completed' ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-orange-200 bg-orange-50 text-orange-700'}`}>
                 <span className="font-medium">{item.refundStatus === 'completed' ? '환불완료' : '환불신청중'}</span>
-                {item.refundAmount != null && <> · ₩{item.refundAmount.toLocaleString()}</>}
+                {item.refundAmount != null && <> · {formatCurrency(item.refundAmount, item.currency === 'USD' ? 'USD' : 'KRW')}</>}
                 {item.refundReason && <div className="mt-0.5 whitespace-pre-wrap">사유: {item.refundReason}</div>}
               </div>
             )}
@@ -3127,6 +3144,7 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
     periodEnd: item?.periodEnd || '',
     notes: item?.notes || '',
     billed: item?.billedAmount != null ? String(item.billedAmount) : '',
+    currency: (item?.currency === 'USD' ? 'USD' : 'KRW') as 'KRW' | 'USD',
     salesContributor1: item?.salesContributor1 || '',
     salesContributor2: item?.salesContributor2 || '',
     refund: item?.refundStatus === 'requested' ? 'requested' : 'none',
@@ -3142,25 +3160,27 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
   const submit = () => {
     if (!canEdit) return
     const resolvedAcademy = form.academySelect === '직접입력'
-      ? (form.academyCustom.trim() || undefined)
-      : (form.academySelect || undefined)
+      ? (form.academyCustom.trim() || null)
+      : (form.academySelect || null)
     const refundPatch = isRefundCompleted
       ? {}
       : form.refund === 'requested'
         ? { refundStatus: 'requested' as const, refundDate: item?.refundDate || todayKST(), refundReason: form.refundReason || null }
         : { refundStatus: null, refundAmount: null, refundDate: null, refundReason: null }
+    // 빈 칸은 null 로 보낸다 — undefined 는 '안 건드림' 이라 지운 값이 되살아난다.
     const payload = {
       studentId,
       academyName: resolvedAcademy,
-      subject: form.subject || undefined,
-      serviceMonth: form.serviceMonth || undefined,
-      season: form.season || undefined,
-      periodStart: form.periodStart || undefined,
-      periodEnd: form.periodEnd || undefined,
-      notes: form.notes || undefined,
-      billedAmount: form.billed ? Number(form.billed) : undefined,
-      salesContributor1: form.salesContributor1 || undefined,
-      salesContributor2: form.salesContributor2 || undefined,
+      subject: form.subject || null,
+      serviceMonth: form.serviceMonth || null,
+      season: form.season || null,
+      periodStart: form.periodStart || null,
+      periodEnd: form.periodEnd || null,
+      notes: form.notes || null,
+      billedAmount: form.billed ? Number(form.billed) : null,
+      currency: form.currency,
+      salesContributor1: form.salesContributor1 || null,
+      salesContributor2: form.salesContributor2 || null,
       createdBy,
     }
     const newlyRequested = !!item && refundPatch.refundStatus === 'requested' && item.refundStatus !== 'requested'
@@ -3188,9 +3208,13 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
           {/* 학원명 */}
           <div>
             <Label className="text-xs">{t('student360.academyName')}</Label>
-            <Select value={form.academySelect || null} onValueChange={v => set('academySelect', v)}>
+            <Select
+              value={form.academySelect || null}
+              onValueChange={v => set('academySelect', v === NONE_OPTION ? '' : v)}
+            >
               <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
               <SelectContent>
+                <SelectItem value={NONE_OPTION}>— 없음</SelectItem>
                 {ACADEMY_PRESETS.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
                 <SelectItem value="직접입력">{t('student360.customInput')}</SelectItem>
               </SelectContent>
@@ -3213,16 +3237,41 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
               onChange={e => set('subject', e.target.value)}
             />
           </div>
-          {/* 금액 */}
+          {/* 금액 — EC 와 같이 통화를 함께 고른다 */}
           <div>
-            <Label className="text-xs">금액 (원)</Label>
-            <Input
-              type="number"
-              min={0}
-              placeholder="예: 500000"
-              value={form.billed}
-              onChange={e => set('billed', e.target.value)}
-            />
+            <Label className="text-xs">
+              금액 <span className="text-muted-foreground font-normal">({form.currency === 'USD' ? '달러' : '원'})</span>
+            </Label>
+            <div className="mt-1 flex gap-2">
+              <div className="flex shrink-0 overflow-hidden rounded-md border">
+                {(['KRW', 'USD'] as const).map(c => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setForm(f => ({ ...f, currency: c }))}
+                    className={`px-2.5 text-sm transition-colors ${
+                      form.currency === c
+                        ? 'bg-white font-semibold text-gray-900 ring-1 ring-inset ring-gray-900'
+                        : 'text-gray-500 hover:bg-gray-50'
+                    }`}
+                  >
+                    {c === 'KRW' ? '₩' : '$'}
+                  </button>
+                ))}
+              </div>
+              <Input
+                type="number"
+                min={0}
+                placeholder={form.currency === 'USD' ? '예: 500' : '예: 500000'}
+                value={form.billed}
+                onChange={e => set('billed', e.target.value)}
+              />
+            </div>
+            {form.billed && Number(form.billed) > 0 && (
+              <p className="mt-1 text-[11px] font-medium">
+                {formatCurrency(Number(form.billed), form.currency)}
+              </p>
+            )}
             <p className="text-[10px] text-muted-foreground mt-1">세일즈한 서비스 금액. 재무 · 서비스관리에서 수금 처리됩니다.</p>
           </div>
           {/* 환불 (기존 항목만) */}
@@ -3232,7 +3281,7 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
               {isRefundCompleted ? (
                 <div className="mt-1 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
                   환불완료
-                  {item.refundAmount != null && <> · <span className="font-mono">{formatCurrency(item.refundAmount, 'KRW')}</span></>}
+                  {item.refundAmount != null && <> · <span className="font-mono">{formatCurrency(item.refundAmount, item.currency === 'USD' ? 'USD' : 'KRW')}</span></>}
                   {item.refundDate && <> · {item.refundDate}</>}
                   {item.refundReason && <p className="text-xs text-rose-600 mt-1 whitespace-pre-wrap">사유: {item.refundReason}</p>}
                   <p className="text-[10px] text-rose-400 mt-0.5">재무 담당자가 환불 처리를 완료했습니다.</p>
@@ -3275,9 +3324,13 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
             </div>
             <div>
               <Label className="text-xs">{t('student360.season')}</Label>
-              <Select value={form.season || null} onValueChange={v => set('season', v)}>
+              <Select
+                value={form.season || null}
+                onValueChange={v => set('season', v === NONE_OPTION ? '' : v)}
+              >
                 <SelectTrigger className="mt-1"><SelectValue placeholder="—" /></SelectTrigger>
                 <SelectContent>
+                  <SelectItem value={NONE_OPTION}>— 없음</SelectItem>
                   {SEASON_OPTIONS.map(s => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                 </SelectContent>
               </Select>
@@ -3310,9 +3363,13 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
           {/* Sales Contributor 1 */}
           <div>
             <Label className="text-xs">Sales Contributor 1</Label>
-            <Select value={form.salesContributor1 || null} onValueChange={v => set('salesContributor1', v)}>
+            <Select
+              value={form.salesContributor1 || null}
+              onValueChange={v => set('salesContributor1', v === NONE_OPTION ? '' : v)}
+            >
               <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
               <SelectContent>
+                <SelectItem value={NONE_OPTION}>— 없음</SelectItem>
                 {consultantPool.map(c => (
                   <SelectItem key={c.id} value={c.name}>{c.name}</SelectItem>
                 ))}
@@ -3322,9 +3379,13 @@ function AcademicSupportDialog({ studentId, item, trigger, createdBy, canEdit }:
           {/* Sales Contributor 2 */}
           <div>
             <Label className="text-xs">Sales Contributor 2</Label>
-            <Select value={form.salesContributor2 || null} onValueChange={v => set('salesContributor2', v)}>
+            <Select
+              value={form.salesContributor2 || null}
+              onValueChange={v => set('salesContributor2', v === NONE_OPTION ? '' : v)}
+            >
               <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
               <SelectContent>
+                <SelectItem value={NONE_OPTION}>— 없음</SelectItem>
                 {consultantPool.map(c => (
                   <SelectItem key={c.id} value={c.name}>{c.name}</SelectItem>
                 ))}

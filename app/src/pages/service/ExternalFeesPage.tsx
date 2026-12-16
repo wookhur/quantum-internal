@@ -183,7 +183,8 @@ export function ExternalFeesPage() {
     // 수기 건의 월은 정산월에서 만들어 쓰는 값이라 여기서 따로 바꾸지 않는다
     // (바꾸면 인센티브가 잡히는 달과 어긋난다). 수기 행의 [수정]에서 바꾼다.
     if (f.source === 'manual') return
-    ;(f.source === 'ec' ? updateEC : updateAC).mutate({ id: f.id, studentId: f.studentId, serviceMonth: month || undefined })
+    // 비우면 null — undefined 로 보내면 '이 칸은 안 건드림' 이라 지워지지 않는다
+    ;(f.source === 'ec' ? updateEC : updateAC).mutate({ id: f.id, studentId: f.studentId, serviceMonth: month || null })
   }
 
   // effective {salesRate, serviceRate} for an item's partner (specific → else default)

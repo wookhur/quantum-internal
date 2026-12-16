@@ -35,6 +35,19 @@ export interface ECActivity {
   updatedAt: string
 }
 
+/**
+ * 쓰기용 입력 — 모든 칸이 `null` 도 받는다.
+ *
+ * 수정에서 `undefined` 와 `null` 은 뜻이 다르다. `undefined` 는 「이 칸은 안 건드림」
+ * (서비스입금관리에서 수금만 고칠 때 Student 360 에 적은 프로그램 내용이 지워지면
+ * 안 되므로 필요하다), `null` 은 「지움」 이다.
+ *
+ * 폼이 빈 칸을 `undefined` 로 보내면 지울 방법이 없어진다 — 세일즈 기여자 2 를
+ * 비우고 저장해도 예전 이름이 그대로 남던 것이 이것이다.
+ */
+type ECWritable = Omit<ECActivity, 'id' | 'studentId' | 'createdAt' | 'updatedAt'>
+export type ECActivityInput = { [K in keyof ECWritable]?: ECWritable[K] | null }
+
 function mapRow(row: Record<string, unknown>): ECActivity {
   return {
     id: row.id as string,
@@ -103,7 +116,7 @@ export function useAllECPartners() {
 export function useCreateECActivity() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (a: Omit<ECActivity, 'id' | 'createdAt' | 'updatedAt'>) => {
+    mutationFn: async (a: { studentId: string } & ECActivityInput) => {
       const { data, error } = await supabase.from('service_ec_activities').insert({
         student_id: a.studentId,
         partner: a.partner || null,
@@ -129,7 +142,7 @@ export function useCreateECActivity() {
 export function useUpdateECActivity() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (a: { id: string; studentId: string } & Partial<Omit<ECActivity, 'id' | 'studentId' | 'createdBy' | 'createdAt' | 'updatedAt'>>) => {
+    mutationFn: async (a: { id: string; studentId: string } & ECActivityInput) => {
       // Only set provided fields, so an admin editing billing in External Fees
       // doesn't wipe the program data entered in Student 360 (and vice versa).
       const row: Record<string, unknown> = {}

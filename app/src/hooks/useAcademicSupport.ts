@@ -86,10 +86,18 @@ export function useAcademicSupport(studentId?: string) {
   })
 }
 
+/**
+ * 쓰기용 입력 — 모든 칸이 `null` 도 받는다. `undefined` 는 「안 건드림」(수금만 고칠 때
+ * Student 360 의 내용이 지워지면 안 된다), `null` 은 「지움」 이다. 종전에는 폼이 빈 칸을
+ * `undefined` 로 보내 세일즈 기여자를 비울 수가 없었다.
+ */
+type ACWritable = Omit<AcademicSupportItem, 'id' | 'studentId' | 'createdAt' | 'updatedAt'>
+export type AcademicSupportInput = { [K in keyof ACWritable]?: ACWritable[K] | null }
+
 export function useCreateAcademicSupport() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (a: Omit<AcademicSupportItem, 'id' | 'createdAt' | 'updatedAt'>) => {
+    mutationFn: async (a: { studentId: string } & AcademicSupportInput) => {
       const { data, error } = await supabase.from('service_academic_support').insert({
         student_id: a.studentId,
         academy_name: a.academyName || null,
@@ -100,6 +108,8 @@ export function useCreateAcademicSupport() {
         period_end: a.periodEnd || null,
         notes: a.notes || null,
         billed_amount: a.billedAmount ?? null,
+        // 통화를 안 적어 넣으면 달러로 받은 건도 원화로 저장돼, $500 이 ₩500 으로 잡힌다.
+        currency: a.currency || 'KRW',
         sales_contributor_1: a.salesContributor1 || null,
         sales_contributor_2: a.salesContributor2 || null,
         created_by: a.createdBy || null,
@@ -114,7 +124,7 @@ export function useCreateAcademicSupport() {
 export function useUpdateAcademicSupport() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (a: { id: string; studentId: string } & Partial<Omit<AcademicSupportItem, 'id' | 'studentId' | 'createdBy' | 'createdAt' | 'updatedAt'>>) => {
+    mutationFn: async (a: { id: string; studentId: string } & AcademicSupportInput) => {
       // Only set provided fields (partial update — billing edits in External
       // Fees must not wipe the program data from Student 360, and vice versa).
       const row: Record<string, unknown> = {}
