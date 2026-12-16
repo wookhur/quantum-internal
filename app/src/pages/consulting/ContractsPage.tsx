@@ -27,7 +27,9 @@ import { useT } from '@/i18n/LanguageContext'
 import type { PaymentInstallment, InstallmentStatus } from '@/types'
 import { useLeads, useUpdateLead, useCreateLead } from '@/hooks/useLeads'
 import { summarizeByCountry, createCountryResolver, normalizeCountryInput, KNOWN_COUNTRIES, UNKNOWN_COUNTRY, type CountryStat, type CountrySource } from '@/lib/contractCountry'
-import { useServiceStudents } from '@/hooks/useServiceStudents'
+import { useServiceStudents, useUpdateServiceStudent } from '@/hooks/useServiceStudents'
+import { matchContractForStudent } from '@/lib/studentContractMatch'
+import { leadFillPlan, leadFillPatch } from '@/lib/leadToStudent'
 import { findLeadForContract, MATCH_REASON_LABEL, type LeadMatch } from '@/lib/leadMatchForContract'
 import { cleanParentName } from '@/lib/contractAutofill'
 import { ContractPersonFields } from '@/components/ContractPersonFields'
@@ -323,6 +325,31 @@ export function ContractsPage() {
   )
   const updateLead = useUpdateLead()
   const createLead = useCreateLead()
+  const updateStudent = useUpdateServiceStudent()
+  /** 리드 내용을 학생정보 빈칸에 옮길지 — 기본은 옮긴다. 같은 내용을 두 번 적게 하지 않는다. */
+  const [fillStudentInfo, setFillStudentInfo] = useState(true)
+
+  /**
+   * 짚은 리드에 해당하는 Student 360 학생.
+   *
+   * 계약과 학생을 잇는 외래키가 없어 이름으로 찾는다 — 학생 상세·원서 현황이 쓰는
+   * 그 규칙을 그대로 쓴다. 둘 이상 걸리면 짚지 않는다. 엉뚱한 학생의 정보를
+   * 리드로 덮어쓰는 것이 안 채워지는 것보다 훨씬 나쁘다.
+   */
+  const leadPromptStudent = useMemo(() => {
+    if (leadPrompt?.kind !== 'match') return undefined
+    const like = { studentName: leadPrompt.snap.studentName }
+    const hits = allServiceStudents.filter(st => matchContractForStudent(st, [like]))
+    return hits.length === 1 ? hits[0] : undefined
+  }, [leadPrompt, allServiceStudents])
+
+  /** 실제로 채워질 칸. 학생정보에 이미 적힌 칸은 여기 안 들어온다. */
+  const leadFillFields = useMemo(
+    () => (leadPrompt?.kind === 'match' && leadPromptStudent
+      ? leadFillPlan(leadPrompt.lead, leadPromptStudent)
+      : []),
+    [leadPrompt, leadPromptStudent],
+  )
   const updateContract = useUpdateContract()
 
   const handleCreateContract = () => {
@@ -715,6 +742,45 @@ export function ContractsPage() {
                   </p>
                   <p className="text-xs text-violet-700">{MATCH_REASON_LABEL[leadPrompt.reason]}</p>
                 </div>
+
+                {/* 같은 사람임이 확실해지는 순간이 여기다. 세일즈가 리드에 적어 둔 학교·학년·
+                    연락처를 서비스팀이 학생정보에 또 적지 않도록 그대로 옮긴다.
+                    이미 적힌 칸은 건드리지 않는다 — 서비스팀이 더 최근에 확인한 값일 수 있다. */}
+                {leadFillFields.length > 0 && (
+                  <label className="flex cursor-pointer items-start gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-3.5 shrink-0 accent-blue-700"
+                      checked={fillStudentInfo}
+                      onChange={e => setFillStudentInfo(e.target.checked)}
+                    />
+                    <span>
+                      <b>학생정보의 빈칸을 이 리드 내용으로 채웁니다</b>
+                      <span className="mt-1 block">
+                        {leadFillFields.map(f => (
+                          <span key={f.key} className="mr-2 inline-block">
+                            {f.label} <span className="font-medium">{f.key === 'leadId' ? '✓' : f.value}</span>
+                          </span>
+                        ))}
+                      </span>
+                      <span className="mt-1 block opacity-80">
+                        이미 적혀 있는 칸은 그대로 둡니다. 바꾸시려면 학생정보에서 직접 고치세요.
+                      </span>
+                    </span>
+                  </label>
+                )}
+                {leadPromptStudent && leadFillFields.length === 0 && (
+                  <p className="text-[11px] text-muted-foreground">
+                    {leadPromptStudent.koreanName || leadPromptStudent.name} 학생정보는 이미 다 적혀 있어 채울 칸이 없습니다.
+                  </p>
+                )}
+                {!leadPromptStudent && (
+                  <p className="text-[11px] text-muted-foreground">
+                    이름이 같은 학생정보를 찾지 못해 학생정보는 건드리지 않습니다.
+                    Student 360 · 원서 현황에서 학생을 먼저 만들어 두시면 다음부터 자동으로 채워집니다.
+                  </p>
+                )}
+
                 <DialogFooter>
                   <Button
                     variant="outline"
@@ -730,6 +796,14 @@ export function ContractsPage() {
                       // 계약 쪽 lead_id 가 비어 있었고, 나중에 어느 리드의 계약인지
                       // 되짚을 수가 없었다.
                       if (id) updateContract.mutate({ id, leadId: leadPrompt.lead.id })
+                      // 학생정보 빈칸 채우기 — 리드 단계 변경과 별개로 돌린다.
+                      // 한쪽이 실패해도 다른 쪽은 되게.
+                      if (fillStudentInfo && leadPromptStudent && leadFillFields.length > 0) {
+                        updateStudent.mutate({
+                          id: leadPromptStudent.id,
+                          ...leadFillPatch(leadFillFields),
+                        })
+                      }
                       updateLead.mutate(
                         {
                           id: leadPrompt.lead.id,

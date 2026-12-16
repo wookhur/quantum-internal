@@ -246,6 +246,9 @@ export function useUpdateServiceStudent() {
       assignedConsultant?: string | null
       essayEditor?: string
       partners?: string
+      /** 리드 연결. 계약을 쓰면서 「이 리드가 맞다」 고 짚었을 때 적어 둔다 —
+       *  이게 있어야 나중에 어느 리드에서 온 학생인지 되짚을 수 있다. */
+      leadId?: string | null
       majors?: string
       majorTrack?: string
       majorDetail?: string
@@ -290,6 +293,7 @@ export function useUpdateServiceStudent() {
       if (rest.assignedConsultant !== undefined) update.assigned_consultant = rest.assignedConsultant || null
       if (rest.essayEditor !== undefined) update.essay_editor = rest.essayEditor
       if (rest.partners !== undefined) update.partners = rest.partners
+      if (rest.leadId !== undefined) update.lead_id = rest.leadId || null
       if (rest.majors !== undefined) update.majors = rest.majors
       if (rest.majorTrack !== undefined) update.major_track = rest.majorTrack || null
       if (rest.majorDetail !== undefined) update.major_detail = rest.majorDetail || null
