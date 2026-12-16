@@ -16,6 +16,15 @@ export interface StudentApplication {
   status?: string
   appType?: string
   deadline?: string
+  /**
+   * 이 학교 에세이를 맡은 사람.
+   *
+   * 한 학생의 원서를 여러 에디터가 나눠 맡는 일이 흔하다 — 종전에는 적을 데가
+   * 없어 대학명 칸에 'Rutgers w/t Evelyn' 처럼 섞여 들어갔고, 그러면 학교별
+   * 통계가 안 나오고 누구에게 얼마를 줘야 하는지도 안 보였다.
+   * 비어 있으면 학생정보의 에세이에디터가 맡은 것으로 본다.
+   */
+  essayEditor?: string
   sortOrder: number
 }
 
@@ -27,6 +36,7 @@ function mapApp(r: Record<string, unknown>): StudentApplication {
     status: (r.status as string) || undefined,
     appType: (r.app_type as string) || undefined,
     deadline: (r.deadline as string) || undefined,
+    essayEditor: (r.essay_editor as string) || undefined,
     sortOrder: (r.sort_order as number) ?? 0,
   }
 }
@@ -85,6 +95,7 @@ export function useUpsertStudentApplication() {
         status: a.status ?? null,
         app_type: a.appType ?? null,
         deadline: a.deadline || null,
+        essay_editor: a.essayEditor || null,
         sort_order: a.sortOrder ?? 0,
         updated_at: new Date().toISOString(),
       }

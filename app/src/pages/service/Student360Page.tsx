@@ -71,6 +71,7 @@ import {
 } from '@/hooks/useEssayPlans'
 import { useContracts, useReadContractPdf } from '@/hooks/useContracts'
 import { matchContractForStudent } from '@/lib/studentContractMatch'
+import { US_COLLEGES, canonicalCollege } from '@/lib/universities'
 import {
   useStudentApplications, useUpsertStudentApplication, useDeleteStudentApplication,
   useAllStudentApplications, tallyApplications,
@@ -244,6 +245,22 @@ function contractTypeText(
 }
 
 const ESSAY_EDITORS = ['Danny Kim', 'Isabela', 'Soomee Park', '남연서', '한상범+양은영'] as const
+
+/**
+ * 에디터 고를 목록 = 에세이 에디터 프리셋 + 컨설턴트 풀, 이름 표기를 하나로.
+ *
+ * 세 군데(학생정보·교체 이력·학교별 담당)에서 같은 목록이 떠야 한다. 표기가
+ * 갈리면 인보이스 매칭이 어긋나 돈이 엉뚱한 사람에게 간다.
+ */
+function useEssayEditorOptions(): string[] {
+  const consultantPool = useConsultantPool()
+  return useMemo(() => {
+    const byKey = new Map<string, string>()
+    for (const e of ESSAY_EDITORS) { const k = consultantNameKey(e); if (k && !byKey.has(k)) byKey.set(k, e) }
+    for (const c of consultantPool) { const k = consultantNameKey(c.name); if (k && !byKey.has(k)) byKey.set(k, c.name) }
+    return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, 'ko'))
+  }, [consultantPool])
+}
 
 // KPI dot color legend, expressed as % of KPI_MAX so it always matches kpiDotColor().
 const KPI_LEGEND = [
@@ -928,7 +945,7 @@ export function Student360Page() {
               userId={user?.id} userName={user?.name}
               isAdmin={user?.role === 'admin' || user?.role === 'c_level'} canEdit={canEdit}
             />
-            <EssayServiceSection studentId={selected.id} applicationCount={linkedContract?.applicationCount ?? selected.applicationCount} defaultConsultant={consultantName(selected.assignedConsultant)} createdBy={user?.id} canEdit={canEdit} locked={!!selected.essayLocked} />
+            <EssayServiceSection studentId={selected.id} applicationCount={linkedContract?.applicationCount ?? selected.applicationCount} defaultConsultant={consultantName(selected.assignedConsultant)} defaultEditor={selected.essayEditor} createdBy={user?.id} canEdit={canEdit} locked={!!selected.essayLocked} />
             <ECServicesSection studentId={selected.id} createdBy={user?.id} canEdit={canEdit} />
             <AcademicSupportSection studentId={selected.id} createdBy={user?.id} canEdit={canEdit} />
             <CoachingSection studentId={selected.id} createdBy={user?.id} canEdit={canEdit} />
@@ -1495,7 +1512,6 @@ function ConsultantField({ student, canEdit }: { student: ServiceStudent; canEdi
 function EssayEditorField({ student, canEdit }: { student: ServiceStudent; canEdit: boolean }) {
   const t = useT()
   const update = useUpdateServiceStudent()
-  const consultantPool = useConsultantPool()
   const today = new Date().toISOString().slice(0, 10)
   const [adding, setAdding] = useState(false)
   const [newE, setNewE] = useState('')
@@ -1503,12 +1519,7 @@ function EssayEditorField({ student, canEdit }: { student: ServiceStudent; canEd
   const history = student.essayEditorHistory || []
 
   // 에디터 선택지 = 에세이 에디터 프리셋 + 컨설턴트 풀 (이름 표기를 하나로)
-  const options = useMemo(() => {
-    const byKey = new Map<string, string>()
-    for (const e of ESSAY_EDITORS) { const k = consultantNameKey(e); if (k && !byKey.has(k)) byKey.set(k, e) }
-    for (const c of consultantPool) { const k = consultantNameKey(c.name); if (k && !byKey.has(k)) byKey.set(k, c.name) }
-    return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, 'ko'))
-  }, [consultantPool])
+  const options = useEssayEditorOptions()
 
   const saveChange = () => {
     if (!canEdit || !newE) return
@@ -1918,18 +1929,35 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
 // ── 원서 목록: 계약 원서지원수만큼 칸 자동 생성 (대학명·상태·유형·마감일) ──
 const selectCls = 'h-8 rounded-md border border-input bg-transparent px-1.5 text-xs outline-none focus-visible:border-ring disabled:opacity-60'
 
-function ApplicationSlots({ studentId, count, canEdit }: { studentId: string; count: number; canEdit: boolean }) {
+function ApplicationSlots({ studentId, count, canEdit, defaultEditor }: {
+  studentId: string
+  count: number
+  canEdit: boolean
+  /** 학생정보의 에세이에디터 — 학교별로 따로 안 적었을 때의 기본값 */
+  defaultEditor?: string
+}) {
   const { data: apps = [] } = useStudentApplications(studentId)
   const upsert = useUpsertStudentApplication()
+  const editorOptions = useEssayEditorOptions()
   const emptyCount = Math.max(0, count - apps.length)
   const totalSlots = apps.length + emptyCount
   const addSlot = () => upsert.mutate({ studentId, university: '', sortOrder: Math.max(apps.length, count) })
+  const row = (key: string, app: StudentApplication | undefined, index: number) => (
+    <AppRow
+      key={key} studentId={studentId} app={app} index={index} canEdit={canEdit}
+      editorOptions={editorOptions} defaultEditor={defaultEditor}
+    />
+  )
   return (
     <div className="rounded-lg border border-sky-100 bg-sky-50/30 p-3 space-y-2">
       <div className="text-sm font-semibold text-sky-800">원서 목록 <span className="font-normal text-xs text-muted-foreground">· 계약 원서지원수 {count}개</span></div>
+      {/* 대학명 제안 목록은 칸마다가 아니라 여기 한 벌만 */}
+      <datalist id={COLLEGE_DATALIST_ID}>
+        {US_COLLEGES.map(c => <option key={c} value={c} />)}
+      </datalist>
       <div className="space-y-1.5">
-        {apps.map((a, i) => <AppRow key={a.id} studentId={studentId} app={a} index={i} canEdit={canEdit} />)}
-        {Array.from({ length: emptyCount }).map((_, i) => <AppRow key={`empty-${i}`} studentId={studentId} index={apps.length + i} canEdit={canEdit} />)}
+        {apps.map((a, i) => row(a.id, a, i))}
+        {Array.from({ length: emptyCount }).map((_, i) => row(`empty-${i}`, undefined, apps.length + i))}
         {totalSlots === 0 && (
           <p className="text-xs text-muted-foreground">학생정보(또는 계약서)의 <b>원서지원수</b>를 입력하면 칸이 자동 생성됩니다. 계약이 없어도 됩니다 — 아래 버튼으로 직접 추가하셔도 좋습니다.</p>
         )}
@@ -1939,36 +1967,87 @@ function ApplicationSlots({ studentId, count, canEdit }: { studentId: string; co
           <Plus className="size-3.5" /> 원서 추가
         </button>
       )}
+      <p className="text-[11px] text-muted-foreground">
+        학교마다 <b>담당 에디터</b>를 따로 고를 수 있습니다. 비워 두면 학생 담당 에디터
+        {defaultEditor ? <>(<b>{defaultEditor}</b>)</> : ''}가 맡은 것으로 봅니다.
+        대학명은 US News 목록에서 고르시면 학교별 합격 통계가 한 줄로 모입니다.
+      </p>
     </div>
   )
 }
 
-function AppRow({ studentId, app, index, canEdit }: { studentId: string; app?: StudentApplication; index: number; canEdit: boolean }) {
+/** 대학명 제안 목록 — 한 벌만 그려 두고 모든 원서 칸이 같이 쓴다(칸마다 172줄씩 그릴 일이 없다). */
+const COLLEGE_DATALIST_ID = 'us-college-options'
+
+function AppRow({ studentId, app, index, canEdit, editorOptions, defaultEditor }: {
+  studentId: string
+  app?: StudentApplication
+  index: number
+  canEdit: boolean
+  editorOptions: string[]
+  /** 학생정보의 에세이에디터 — 칸이 비었을 때 '누가 맡은 셈인지' 를 알려 준다 */
+  defaultEditor?: string
+}) {
   const upsert = useUpsertStudentApplication()
   const del = useDeleteStudentApplication()
   const [university, setUniversity] = useState(app?.university || '')
   const [status, setStatus] = useState(app?.status || '')
   const [appType, setAppType] = useState(app?.appType || '')
   const [deadline, setDeadline] = useState(app?.deadline || '')
+  const [essayEditor, setEssayEditor] = useState(app?.essayEditor || '')
   const savedId = useRef<string | undefined>(app?.id)
   useEffect(() => {
-    if (app) { setUniversity(app.university || ''); setStatus(app.status || ''); setAppType(app.appType || ''); setDeadline(app.deadline || ''); savedId.current = app.id }
-  }, [app?.id, app?.university, app?.status, app?.appType, app?.deadline])
+    if (app) {
+      setUniversity(app.university || ''); setStatus(app.status || ''); setAppType(app.appType || '')
+      setDeadline(app.deadline || ''); setEssayEditor(app.essayEditor || ''); savedId.current = app.id
+    }
+  }, [app?.id, app?.university, app?.status, app?.appType, app?.deadline, app?.essayEditor])
 
   const persist = (patch: Partial<StudentApplication>) => {
     if (!canEdit) return
-    const next = { university, status, appType, deadline, ...patch }
-    if (!savedId.current && !next.university && !next.status && !next.appType && !next.deadline) return
+    const next = { university, status, appType, deadline, essayEditor, ...patch }
+    if (!savedId.current && !next.university && !next.status && !next.appType && !next.deadline && !next.essayEditor) return
     upsert.mutate(
       { studentId, id: savedId.current, sortOrder: index, ...next },
       { onSuccess: (newId) => { if (newId && !savedId.current) savedId.current = newId as string } },
     )
   }
 
+  // 목록에 없는 이름으로 이미 저장돼 있으면 드롭다운에 그 이름을 얹어 준다 —
+  // 안 그러면 고를 수 없는 값이 선택된 것처럼 보이다가 빈칸으로 바뀐다.
+  const editorChoices = essayEditor && !editorOptions.includes(essayEditor)
+    ? [essayEditor, ...editorOptions]
+    : editorOptions
+
   return (
     <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-white/70 px-2 py-1.5">
       <span className="w-5 shrink-0 text-center text-xs text-muted-foreground tabular-nums">{index + 1}</span>
-      <Input value={university} disabled={!canEdit} onChange={e => setUniversity(e.target.value)} onBlur={() => persist({ university })} placeholder="대학명" className="h-8 min-w-[140px] flex-1 text-sm" />
+      <Input
+        list={COLLEGE_DATALIST_ID}
+        value={university}
+        disabled={!canEdit}
+        onChange={e => setUniversity(e.target.value)}
+        // 고를 때마다 표준 표기로 되돌린다 — 'yale university' 와 'Yale University'
+        // 가 갈리면 학교별 합격 통계가 두 줄로 쪼개진다.
+        onBlur={() => { const v = canonicalCollege(university); setUniversity(v); persist({ university: v }) }}
+        placeholder="대학명 (US News 기준 · 직접 입력도 됩니다)"
+        className="h-8 min-w-[160px] flex-1 text-sm"
+      />
+      {/* 학교별 담당 에디터 — 한 학생의 원서를 여러 사람이 나눠 맡는다 */}
+      <select
+        value={essayEditor}
+        disabled={!canEdit}
+        onChange={e => { setEssayEditor(e.target.value); persist({ essayEditor: e.target.value }) }}
+        className={`${selectCls} max-w-[140px]`}
+        title={essayEditor
+          ? `이 학교 에세이 담당: ${essayEditor}`
+          : defaultEditor
+            ? `비어 있으면 학생 담당 에디터(${defaultEditor})가 맡은 것으로 봅니다`
+            : '이 학교 에세이를 맡은 사람'}
+      >
+        <option value="">{defaultEditor ? `✏️ ${defaultEditor}` : '담당'}</option>
+        {editorChoices.map(e => <option key={e} value={e}>{e}</option>)}
+      </select>
       <select value={status} disabled={!canEdit} onChange={e => { setStatus(e.target.value); persist({ status: e.target.value }) }} className={selectCls}>
         <option value="">상태</option>
         {APPLICATION_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
@@ -2534,7 +2613,7 @@ function ConsultLogItem({ consult, staff, staffName, canModify, canEdit, onUpdat
 }
 
 // ────────────────────────── 원서·에세이 서비스 (컨설턴트 월 급여) ──────────────────────────
-function EssayServiceSection({ studentId, applicationCount, defaultConsultant, createdBy, canEdit: canEditProp, locked }: { studentId: string; applicationCount?: number; defaultConsultant?: string; createdBy?: string; canEdit: boolean; locked?: boolean }) {
+function EssayServiceSection({ studentId, applicationCount, defaultConsultant, defaultEditor, createdBy, canEdit: canEditProp, locked }: { studentId: string; applicationCount?: number; defaultConsultant?: string; defaultEditor?: string; createdBy?: string; canEdit: boolean; locked?: boolean }) {
   const t = useT()
   const { data: plans = [] } = useEssayPlans(studentId)
   const del = useDeleteEssayPlan()
@@ -2580,7 +2659,7 @@ function EssayServiceSection({ studentId, applicationCount, defaultConsultant, c
       {expanded && (
       <CardContent className="space-y-3">
         {/* 원서 목록: 계약 원서지원수(N)만큼 칸 자동 생성 */}
-        <ApplicationSlots studentId={studentId} count={applicationCount || 0} canEdit={canEdit} />
+        <ApplicationSlots studentId={studentId} count={applicationCount || 0} canEdit={canEdit} defaultEditor={defaultEditor} />
         {plans.length === 0 && (
           <p className="text-sm text-muted-foreground">등록된 원서·에세이 서비스가 없습니다. 총액과 시작월을 등록하면 인보이스 발행 시 매월 자동 계산됩니다.</p>
         )}
@@ -2674,14 +2753,8 @@ function EssayServiceDialog({ studentId, plan, defaultConsultant, createdBy, can
   const isManager = user?.role === 'admin' || user?.role === 'c_level' || canAccessAccount(user)
   const create = useCreateEssayPlan()
   const update = useUpdateEssayPlan()
-  const consultantPool = useConsultantPool()
   // 담당자 드롭다운 = 컨설턴트 풀 + 에세이 에디터 (오타·띄어쓰기 방지 → 인보이스 매칭 정확)
-  const consultantOptions = useMemo(() => {
-    const byKey = new Map<string, string>()
-    for (const c of consultantPool) { const k = consultantNameKey(c.name); if (k && !byKey.has(k)) byKey.set(k, c.name) }
-    for (const e of ESSAY_EDITORS) { const k = consultantNameKey(e); if (k && !byKey.has(k)) byKey.set(k, e) }
-    return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, 'ko'))
-  }, [consultantPool])
+  const consultantOptions = useEssayEditorOptions()
   const [open, setOpen] = useState(false)
   const [consultant, setConsultant] = useState(plan?.consultantName || defaultConsultant || '')
   const [startMonth, setStartMonth] = useState(plan?.startMonth || `${SERVICE_YEAR}-06`)
@@ -3600,6 +3673,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
   const t = useT()
   const consultantPool = useConsultantPool()
   const consultantName = useConsultantName()
+  const essayEditorOptions = useEssayEditorOptions()
   const [open, setOpen] = useState(false)
   const create = useCreateServiceStudent()
   const update = useUpdateServiceStudent()
@@ -3783,7 +3857,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
             <select value={form.essayEditor} onChange={e => set('essayEditor', e.target.value)}
               className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50">
               <option value="">{t('student360.unassigned')}</option>
-              {ESSAY_EDITORS.map(e => <option key={e} value={e}>{e}</option>)}
+              {essayEditorOptions.map(e => <option key={e} value={e}>{e}</option>)}
             </select>
           </div>
           {/* 희망전공을 먼저 고르면 계열이 따라온다.
@@ -4471,6 +4545,7 @@ function MeetingsSection({ student, createdBy, authorName, canEdit }: {
 // ─── Essay-editor meetings (simple memo, separate from consultant meetings) ───
 function EditorMeetingsSection({ studentId, createdBy, defaultEditor, canEdit }: { studentId: string; createdBy?: string; defaultEditor?: string; canEdit: boolean }) {
   const { data: items = [] } = useEditorMeetings(studentId)
+  const editorOptions = useEssayEditorOptions()
   const create = useCreateEditorMeeting()
   const update = useUpdateEditorMeeting()
   const del = useDeleteEditorMeeting()
@@ -4539,7 +4614,7 @@ function EditorMeetingsSection({ studentId, createdBy, defaultEditor, canEdit }:
               <Input type="date" value={form.meetingDate} onChange={e => setForm(f => ({ ...f, meetingDate: e.target.value }))} className="h-8 text-sm w-40" />
               <Select value={form.editor} onValueChange={v => setForm(f => ({ ...f, editor: v ?? '' }))}>
                 <SelectTrigger className="h-8 text-sm flex-1"><SelectValue placeholder="에디터 선택" /></SelectTrigger>
-                <SelectContent>{ESSAY_EDITORS.map(e => <SelectItem key={e} value={e}>{e}</SelectItem>)}</SelectContent>
+                <SelectContent>{editorOptions.map(e => <SelectItem key={e} value={e}>{e}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <Textarea value={form.content} onChange={e => setForm(f => ({ ...f, content: e.target.value }))} placeholder="미팅 내용 메모..." rows={2} className="text-sm" />

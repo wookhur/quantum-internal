@@ -33,6 +33,23 @@ export function tallyApplications(apps: TallyableApplication[]): AppTally {
   return { filled, admitted, rejected, waitlisted }
 }
 
+/** 담당이 아무 데도 안 적힌 원서 */
+export const NO_EDITOR = '(미배정)'
+
+/**
+ * 이 원서를 실제로 맡은 사람.
+ *
+ * 학교별로 적어 둔 담당이 먼저다 — 한 학생의 원서를 여러 에디터가 나눠 맡는 일이
+ * 흔하고(종전에는 적을 데가 없어 대학명 칸에 'Rutgers w/t Evelyn' 처럼 섞였다),
+ * 관리비도 각자에게 나가야 한다. 안 적었으면 학생 담당 에디터 몫이다.
+ */
+export function effectiveEditor(
+  app: { essayEditor?: string },
+  student: { essayEditor?: string },
+): string {
+  return (app.essayEditor || '').trim() || (student.essayEditor || '').trim() || NO_EDITOR
+}
+
 export const PREPARING_STATUS = '준비중'
 export const SUBMITTED_STATUS = '제출완료'
 export const NOT_APPLYING_STATUS = '지원안함'

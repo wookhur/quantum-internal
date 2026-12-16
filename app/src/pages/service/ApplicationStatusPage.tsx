@@ -17,6 +17,7 @@ import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { useAllStudentApplications, type StudentApplication } from '@/hooks/useStudentApplications'
 import {
   countApplicationStatuses, addStatusCounts, decidedCount, EMPTY_STATUS_COUNTS,
+  effectiveEditor, NO_EDITOR, ADMITTED_STATUS,
   type AppStatusCounts,
 } from '@/lib/applicationTally'
 import { useContracts } from '@/hooks/useContracts'
@@ -25,8 +26,6 @@ import { isApplicationOnly, isPaidStudent } from '@/lib/serviceType'
 import { compareStudentsKo, studentPickerLabel } from '@/lib/studentDisplay'
 import { isArchivedStatus } from '@/pages/service/Student360Page'
 import type { ServiceStudent } from '@/types'
-
-const NO_EDITOR = '(미배정)'
 
 /** 지원 상태별 칩 색. 결과가 난 것(합·불·대기)만 눈에 띄게 하고 나머지는 조용하게 둔다. */
 const STATUS_CHIP: Record<string, string> = {
@@ -40,7 +39,10 @@ const STATUS_CHIP: Record<string, string> = {
 
 interface Row {
   student: ServiceStudent
-  editor: string
+  /** 학생 기본 담당 — 학교별로 안 적은 원서는 이 사람 몫 */
+  defaultEditor: string
+  /** 이 학생 원서를 실제로 맡은 사람들 (학교별 담당 반영), 원서 많은 순 */
+  editors: { name: string; count: number }[]
   /** 계약(또는 학생정보)에 적힌 쓰기로 한 원서 수 */
   target: number
   apps: StudentApplication[]
@@ -78,9 +80,19 @@ export function ApplicationStatusPage() {
       const linked = matchContractForStudent(s, contracts)
       const target = linked?.applicationCount ?? s.applicationCount ?? 0
       if (apps.length === 0 && !target && !isApplicationOnly(s)) continue
+      // 대학명이 적힌 원서만 센다 — 빈 칸에는 담당이 붙을 수 없다
+      const byEditor = new Map<string, number>()
+      for (const a of apps) {
+        if (!(a.university || '').trim()) continue
+        const e = effectiveEditor(a, s)
+        byEditor.set(e, (byEditor.get(e) || 0) + 1)
+      }
       out.push({
         student: s,
-        editor: s.essayEditor || NO_EDITOR,
+        defaultEditor: s.essayEditor || NO_EDITOR,
+        editors: [...byEditor.entries()]
+          .map(([name, count]) => ({ name, count }))
+          .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko')),
         target,
         apps,
         counts: countApplicationStatuses(apps),
@@ -90,9 +102,12 @@ export function ApplicationStatusPage() {
     return out.sort((a, b) => compareStudentsKo(a.student, b.student))
   }, [students, appsByStudent, contracts])
 
+  /** 이 줄에 등장하는 담당자 전부 — 원서가 하나도 없으면 학생 기본 담당으로 본다 */
+  const editorsOf = (r: Row) => (r.editors.length > 0 ? r.editors.map(e => e.name) : [r.defaultEditor])
+
   const editorOptions = useMemo(() => {
     const count = new Map<string, number>()
-    for (const r of rows) count.set(r.editor, (count.get(r.editor) || 0) + 1)
+    for (const r of rows) for (const name of editorsOf(r)) count.set(name, (count.get(name) || 0) + 1)
     return [...count.entries()].sort((a, b) => {
       if (a[0] === NO_EDITOR) return 1
       if (b[0] === NO_EDITOR) return -1
@@ -103,17 +118,41 @@ export function ApplicationStatusPage() {
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
     return rows.filter(r => {
-      if (editorFilter !== 'all' && r.editor !== editorFilter) return false
+      if (editorFilter !== 'all' && !editorsOf(r).includes(editorFilter)) return false
       if (kindFilter === 'application' && !isApplicationOnly(r.student)) return false
       if (kindFilter === 'consulting' && isApplicationOnly(r.student)) return false
       if (!q) return true
       const hay = [
-        r.student.name, r.student.koreanName, r.editor,
+        r.student.name, r.student.koreanName, r.defaultEditor,
+        ...editorsOf(r),
         ...r.apps.map(a => a.university || ''),
       ].join(' ').toLowerCase()
       return hay.includes(q)
     })
   }, [rows, search, editorFilter, kindFilter])
+
+  /**
+   * 에디터별 원서 수 — 관리비를 누구에게 얼마나 줘야 하는지의 근거.
+   * 지금 걸러 보고 있는 범위 안에서만 센다.
+   */
+  const byEditor = useMemo(() => {
+    const m = new Map<string, { apps: number; students: number; admitted: number }>()
+    for (const r of visible) {
+      const seen = new Set<string>()
+      for (const a of r.apps) {
+        if (!(a.university || '').trim()) continue
+        const name = effectiveEditor(a, r.student)
+        const cur = m.get(name) || { apps: 0, students: 0, admitted: 0 }
+        cur.apps += 1
+        if (a.status === ADMITTED_STATUS) cur.admitted += 1
+        if (!seen.has(name)) { cur.students += 1; seen.add(name) }
+        m.set(name, cur)
+      }
+    }
+    return [...m.entries()]
+      .map(([name, v]) => ({ name, ...v }))
+      .sort((a, b) => b.apps - a.apps || a.name.localeCompare(b.name, 'ko'))
+  }, [visible])
 
   const totals = useMemo(
     () => visible.reduce((acc, r) => addStatusCounts(acc, r.counts), EMPTY_STATUS_COUNTS),
@@ -162,6 +201,44 @@ export function ApplicationStatusPage() {
             에서 「🗣 구두 계약」 으로 등록해 주세요.
           </div>
         </div>
+      )}
+
+      {/* 에디터별 — 관리비를 누구에게 얼마나 줘야 하는지의 근거.
+          학교마다 담당이 다를 수 있으므로 학생 수가 아니라 원서 수로 센다. */}
+      {byEditor.length > 0 && (
+        <Card className="py-0">
+          <CardContent className="px-3 py-2.5">
+            <div className="mb-1.5 text-[11px] text-muted-foreground">
+              에디터별 원서 수 <span className="opacity-70">· 지금 보고 있는 범위 · 눌러서 걸러 보기</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {byEditor.map(e => {
+                const active = editorFilter === e.name
+                return (
+                  <button
+                    key={e.name}
+                    type="button"
+                    onClick={() => setEditorFilter(active ? 'all' : e.name)}
+                    className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                      active
+                        ? 'border-gray-900 bg-white font-semibold'
+                        : 'border-input hover:bg-muted/50'
+                    }`}
+                    title={`${e.name} · 학생 ${e.students}명 · 원서 ${e.apps}개 · 합격 ${e.admitted}개`}
+                  >
+                    {e.name === NO_EDITOR ? NO_EDITOR : `✏️ ${e.name}`}
+                    <span className="ml-1.5 tabular-nums">{e.apps}개</span>
+                    <span className="ml-1 text-muted-foreground tabular-nums">· {e.students}명</span>
+                    {e.admitted > 0 && (
+                      <span className="ml-1 text-emerald-700 tabular-nums">· 합격 {e.admitted}</span>
+                    )}
+                    {active && ' ✕'}
+                  </button>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       <Card>
@@ -282,10 +359,24 @@ export function ApplicationStatusPage() {
                       </div>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">{r.student.grade || '—'}</TableCell>
+                    {/* 한 학생을 여러 에디터가 나눠 맡으면 여기 그대로 나온다 */}
                     <TableCell className="text-sm">
-                      {r.editor === NO_EDITOR
-                        ? <span className="text-muted-foreground">{NO_EDITOR}</span>
-                        : <span>✏️ {r.editor}</span>}
+                      {r.editors.length === 0 ? (
+                        r.defaultEditor === NO_EDITOR
+                          ? <span className="text-muted-foreground">{NO_EDITOR}</span>
+                          : <span className="text-muted-foreground">✏️ {r.defaultEditor}</span>
+                      ) : (
+                        <div className="flex flex-col gap-0.5">
+                          {r.editors.map(e => (
+                            <span key={e.name} className={e.name === NO_EDITOR ? 'text-muted-foreground' : ''}>
+                              {e.name === NO_EDITOR ? NO_EDITOR : `✏️ ${e.name}`}
+                              {r.editors.length > 1 && (
+                                <span className="ml-1 text-[11px] text-muted-foreground tabular-nums">{e.count}개</span>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="text-center text-sm tabular-nums">
                       <span className="font-medium">{c.filled}</span>
@@ -376,11 +467,15 @@ function AppList({ row }: { row: Row }) {
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs ${
                   STATUS_CHIP[a.status || ''] || 'bg-white text-gray-600 border-gray-200'
                 }`}
-                title={a.deadline ? `마감 ${a.deadline}` : undefined}
+                title={[
+                  a.deadline ? `마감 ${a.deadline}` : '',
+                  `담당 ${effectiveEditor(a, student)}${a.essayEditor ? '' : ' (학생 담당)'}`,
+                ].filter(Boolean).join(' · ')}
               >
                 <span className="font-medium">{a.university}</span>
                 {a.appType && <span className="opacity-70">{a.appType}</span>}
                 {a.status && <span className="opacity-90">· {a.status}</span>}
+                {a.essayEditor && <span className="opacity-70">· ✏️{a.essayEditor}</span>}
               </span>
             ))}
         </div>
