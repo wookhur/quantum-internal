@@ -6,7 +6,7 @@
  * 적을 자리가 없다. 실제로 지금 장학생은 김채원 한 명 빼고 전부 원서만 한다.
  *
  *   축1 · 서비스 종류 : 컨설팅(consulting) / 원서서비스(application)
- *   축2 · 비용        : 유료 / 장학(scholarship)
+ *   축2 · 비용        : 서비스(유상) / 장학(scholarship)
  *
  * 그래서 화면에는 두 축을 가로세로로 깐 2×2 로 보여 준다. 세 칸짜리 탭으로
  * 만들면 '장학이면서 원서' 인 학생이 두 탭에 동시에 들어가, 탭 숫자를 더해도
@@ -118,6 +118,6 @@ export function serviceFilterLabel(f: ServiceFilter): string {
   const parts: string[] = []
   if (f.kind !== 'all') parts.push(SERVICE_KIND_LABEL[f.kind])
   if (f.cost === 'scholarship') parts.push('장학')
-  if (f.cost === 'paid') parts.push('유료')
+  if (f.cost === 'paid') parts.push('서비스')
   return parts.join(' · ')
 }

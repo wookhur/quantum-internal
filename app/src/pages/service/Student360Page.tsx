@@ -241,7 +241,7 @@ function contractTypeText(
   const fromContract = (contractValue || '').trim()
   if (own) return fromContract && fromContract !== own ? `${own} · 계약서 ${fromContract}` : own
   if (fromContract) return fromContract
-  return student.scholarship ? `🎓 ${scholarshipLabel}` : undefined
+  return student.scholarship ? scholarshipLabel : undefined
 }
 
 const ESSAY_EDITORS = ['Danny Kim', 'Isabela', 'Soomee Park', '남연서', '한상범+양은영'] as const
@@ -667,6 +667,7 @@ export function Student360Page({ scope = 'consulting' }: { scope?: StudentScope 
               onSaved={(s) => setSelectedId(s.id)}
               createdBy={user?.id}
               canEdit={canEdit}
+              defaultServiceType={scope === 'application' ? 'application' : 'consulting'}
             />
           )}
         </div>
@@ -832,7 +833,7 @@ export function Student360Page({ scope = 'consulting' }: { scope?: StudentScope 
                     {studentPickerLabel(s)}
                   </span>
                   {s.scholarship && (
-                    <Badge variant="outline" className="text-[9px] h-4 px-1 shrink-0 bg-violet-50 text-violet-700 border-violet-200">🎓 {t('student360.scholarship')}</Badge>
+                    <Badge variant="outline" className="text-[9px] h-4 px-1 shrink-0">{t('student360.scholarship')}</Badge>
                   )}
                   {/* 두 축이라 배지도 둘이 함께 붙는다 — 장학이면서 원서인 학생이 있다 */}
                   {isApplicationOnly(s) && (
@@ -1154,8 +1155,8 @@ function ProfileSection({ student, linkedContract, onDeleted, createdBy, canEdit
           {student.koreanName && <span className="text-muted-foreground font-normal">· {student.koreanName}</span>}
           {student.status && <Badge variant="outline" className={isArchivedStatus(student.status) ? (normalizeStatus(student.status) === 'canceled' ? 'text-red-600 border-red-200' : 'text-gray-500 border-gray-300') : ''}>{statusLabelFor(t, student.status)}</Badge>}
           {student.scholarship && (
-            <Badge variant="outline" className="bg-violet-50 text-violet-700 border-violet-300">
-              🎓 {t('student360.scholarship')}
+            <Badge variant="outline">
+              {t('student360.scholarship')}
             </Badge>
           )}
           {onPause && (
@@ -1203,7 +1204,7 @@ function ProfileSection({ student, linkedContract, onDeleted, createdBy, canEdit
         <Field icon={<Phone className="size-4" />} label={t('student360.contact')} value={student.contact} />
         <Field icon={<UserIcon className="size-4" />} label={t('student360.parentName')} value={student.parentName} />
         <Field icon={<Phone className="size-4" />} label={t('student360.parentPhone')} value={student.parentPhone} />
-        <Field label="받는 서비스" value={`${isApplicationOnly(student) ? '📝 ' : ''}${SERVICE_KIND_LABEL[serviceKindOf(student)]}${student.scholarship ? ' · 🎓 장학' : ''}`} />
+        <Field label="받는 서비스" value={`${isApplicationOnly(student) ? '📝 ' : ''}${SERVICE_KIND_LABEL[serviceKindOf(student)]}${student.scholarship ? ' · 장학' : ''}`} />
         <Field label={t('student360.nationality')} value={student.nationality} />
         <Field label={t('student360.region')} value={regionFieldText(student)} />
         <Field label={t('student360.grade')} value={student.grade} />
@@ -1229,11 +1230,6 @@ function ProfileSection({ student, linkedContract, onDeleted, createdBy, canEdit
           <div className="col-span-2">
             <p className="text-xs text-muted-foreground mb-1">{t('student360.notes')}</p>
             <p className="whitespace-pre-wrap">{student.notes}</p>
-          </div>
-        )}
-        {student.scholarship && (
-          <div className="col-span-2 rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800">
-            🎓 {t('student360.scholarshipBanner')}
           </div>
         )}
         {onPause && (
@@ -3664,14 +3660,14 @@ function ServiceTypePanel({ kinds, breakdown, filter, onChange, noContractCount,
     <div className="mb-2 rounded-lg border p-2 text-[11px]">
       <div className="grid grid-cols-[auto_1fr_1fr_1fr] gap-1">
         <span />
-        <span className="text-center font-medium text-gray-500">유료</span>
-        <span className="text-center font-medium text-gray-500">🎓 장학</span>
+        <span className="text-center font-medium text-gray-500">서비스</span>
+        <span className="text-center font-medium text-gray-500">장학</span>
         <span className="text-center font-medium text-gray-500">계</span>
 
         {kinds.includes('consulting') && (
           <>
             <span className="self-center pr-1 font-medium text-gray-600">컨설팅</span>
-            {cell('consulting', 'paid', b.cells['consulting-paid'], '유료 컨설팅')}
+            {cell('consulting', 'paid', b.cells['consulting-paid'], '서비스 컨설팅')}
             {cell('consulting', 'scholarship', b.cells['consulting-scholarship'], '장학 컨설팅')}
             {cell('consulting', 'all', b.byKind.consulting, '컨설팅')}
           </>
@@ -3680,7 +3676,7 @@ function ServiceTypePanel({ kinds, breakdown, filter, onChange, noContractCount,
         {kinds.includes('application') && (
           <>
             <span className="self-center pr-1 font-medium text-gray-600">📝 원서</span>
-            {cell('application', 'paid', b.cells['application-paid'], '유료 원서서비스')}
+            {cell('application', 'paid', b.cells['application-paid'], '서비스 원서서비스')}
             {cell('application', 'scholarship', b.cells['application-scholarship'], '장학 원서서비스')}
             {cell('application', 'all', b.byKind.application, '원서서비스')}
           </>
@@ -3689,7 +3685,7 @@ function ServiceTypePanel({ kinds, breakdown, filter, onChange, noContractCount,
         {kinds.length > 1 && (
           <>
             <span className="self-center pr-1 font-medium text-gray-500">계</span>
-            {cell('all', 'paid', b.paid, '유료')}
+            {cell('all', 'paid', b.paid, '서비스')}
             {cell('all', 'scholarship', b.scholarship, '장학')}
             <span className="self-center text-center font-semibold tabular-nums text-gray-700">{b.total}</span>
           </>
@@ -3715,7 +3711,7 @@ function ServiceTypePanel({ kinds, breakdown, filter, onChange, noContractCount,
               ? 'border-amber-600 bg-white font-semibold text-amber-800'
               : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
           }`}
-          title="유료 원서서비스 학생인데 계약관리에 등록이 없습니다 — 매출·수금에 안 잡힙니다"
+          title="원서서비스 학생인데 계약관리에 등록이 없습니다 — 매출·수금에 안 잡힙니다"
         >
           ⚠ 계약 미등록 원서 {noContractCount}명{noContractOnly ? ' 만 보는 중 ✕' : ''}
         </button>
@@ -3725,12 +3721,18 @@ function ServiceTypePanel({ kinds, breakdown, filter, onChange, noContractCount,
 }
 
 // ────────────────────────── Student create/edit dialog ──────────────────────────
-function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
+function StudentDialog({ student, trigger, onSaved, createdBy, canEdit, defaultServiceType }: {
   student?: ServiceStudent
   trigger: ReactNode
   onSaved?: (s: ServiceStudent) => void
   createdBy?: string
   canEdit: boolean
+  /**
+   * 새 학생의 「받는 서비스」 기본값 — 지금 보고 있는 화면 몫으로 맞춰 둔다.
+   * 원서 현황에서 추가한 학생이 컨설팅으로 저장돼 Student 360 으로 사라지면,
+   * 방금 적은 사람이 어디 갔는지부터 찾아야 한다.
+   */
+  defaultServiceType?: ServiceKind
 }) {
   const t = useT()
   const consultantPool = useConsultantPool()
@@ -3767,7 +3769,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
     endDate: student?.endDate || '',
     status: student?.status || '',
     scholarship: !!student?.scholarship,
-    serviceType: serviceKindOf(student) as ServiceKind,
+    serviceType: (student ? serviceKindOf(student) : defaultServiceType || 'consulting') as ServiceKind,
     notes: student?.notes || '',
     acceptedUni: student?.acceptedUni || '',
     address: student?.address || '',
@@ -3968,7 +3970,7 @@ function StudentDialog({ student, trigger, onSaved, createdBy, canEdit }: {
           {/* 장학생: 계약이 없는 것이 정상임을 표시 → 주간보고서 대조에서 '계약 누락'으로 잡히지 않는다 */}
           <div className="col-span-2 rounded-lg border border-input px-3 py-2.5">
             <div className="flex items-center justify-between gap-3">
-              <Label className="text-xs font-medium">🎓 {t('student360.scholarshipLabel')}</Label>
+              <Label className="text-xs font-medium">{t('student360.scholarshipLabel')}</Label>
               <Switch checked={form.scholarship} onCheckedChange={v => setForm(f => ({ ...f, scholarship: v }))} />
             </div>
             <p className="text-[11px] text-muted-foreground mt-1 leading-snug">{t('student360.scholarshipDesc')}</p>

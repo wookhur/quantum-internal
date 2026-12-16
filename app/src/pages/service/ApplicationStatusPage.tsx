@@ -221,7 +221,7 @@ function ApplicationStatusTable({ onOpenStudents }: { onOpenStudents: () => void
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <div>
-            <b>유료 원서서비스 {noContractCount}명이 계약관리에 등록되어 있지 않습니다.</b>{' '}
+            <b>원서서비스 {noContractCount}명이 계약관리에 등록되어 있지 않습니다.</b>{' '}
             이 학생들의 금액은 매출·수금·미수금 어디에도 잡히지 않습니다. 계약서를 안 쓰셨다면{' '}
             <Link to="/consulting/clients" className="underline">계약관리</Link>
             에서 「🗣 구두 계약」 으로 등록해 주세요.
@@ -369,8 +369,8 @@ function ApplicationStatusTable({ onOpenStudents }: { onOpenStudents: () => void
                           </Badge>
                         )}
                         {r.student.scholarship && (
-                          <Badge variant="outline" className="h-4 border-violet-200 bg-violet-50 px-1 text-[9px] text-violet-700">
-                            🎓 장학
+                          <Badge variant="outline" className="h-4 px-1 text-[9px]">
+                            장학
                           </Badge>
                         )}
                         {r.noContract && (
