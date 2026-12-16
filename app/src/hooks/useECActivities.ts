@@ -112,6 +112,9 @@ export function useCreateECActivity() {
         program: a.program || null,
         service_month: a.serviceMonth || null,
         billed_amount: a.billedAmount ?? null,
+        // 통화를 안 적어 넣으면 달러로 받은 건도 원화로 저장돼, 서비스입금관리에서
+        // ₩47,500 처럼 1/1000 짜리 금액으로 보인다.
+        currency: a.currency || 'KRW',
         sales_contributor_1: a.salesContributor1 || null,
         sales_contributor_2: a.salesContributor2 || null,
         created_by: a.createdBy || null,

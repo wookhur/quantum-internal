@@ -1701,7 +1701,7 @@ function ECServicesSection({ studentId, createdBy, canEdit }: { studentId: strin
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">금액</p>
-                <p className="text-sm font-medium">{a.billedAmount != null ? `₩${a.billedAmount.toLocaleString()}` : '—'}</p>
+                <p className="text-sm font-medium">{a.billedAmount != null ? formatCurrency(a.billedAmount, a.currency === 'USD' ? 'USD' : 'KRW') : '—'}</p>
               </div>
             </div>
             {(a.salesContributor1 || a.salesContributor2) && (
@@ -1713,7 +1713,7 @@ function ECServicesSection({ studentId, createdBy, canEdit }: { studentId: strin
             {a.refundStatus && (a.refundReason || a.refundAmount != null) && (
               <div className={`rounded-md border px-2.5 py-1.5 text-xs ${a.refundStatus === 'completed' ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-orange-200 bg-orange-50 text-orange-700'}`}>
                 <span className="font-medium">{a.refundStatus === 'completed' ? '환불완료' : '환불신청중'}</span>
-                {a.refundAmount != null && <> · ₩{a.refundAmount.toLocaleString()}</>}
+                {a.refundAmount != null && <> · {formatCurrency(a.refundAmount, a.currency === 'USD' ? 'USD' : 'KRW')}</>}
                 {a.refundReason && <div className="mt-0.5 whitespace-pre-wrap">사유: {a.refundReason}</div>}
               </div>
             )}
@@ -1768,6 +1768,7 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
     periodEnd: activity?.periodEnd || '',
     program: activity?.program || '',
     billed: activity?.billedAmount != null ? String(activity.billedAmount) : '',
+    currency: (activity?.currency === 'USD' ? 'USD' : 'KRW') as 'KRW' | 'USD',
     sc1Select: ecSalesSelectVal(activity?.salesContributor1),
     sc1Custom: ecSalesCustomVal(activity?.salesContributor1),
     sc2Select: ecSalesSelectVal(activity?.salesContributor2),
@@ -1798,6 +1799,7 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
       periodEnd: form.periodEnd || undefined,
       program: form.program || undefined,
       billedAmount: form.billed ? Number(form.billed) : undefined,
+      currency: form.currency,
       salesContributor1: ecSalesFinal(form.sc1Select, form.sc1Custom),
       salesContributor2: ecSalesFinal(form.sc2Select, form.sc2Custom),
       createdBy,
@@ -1869,17 +1871,42 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
               rows={3}
             />
           </div>
-          {/* 금액 (세일즈 금액) */}
+          {/* 금액 (세일즈 금액) — 달러로 받는 파트너사가 있어 통화를 함께 고른다.
+              통화를 안 고르고 저장하면 $500 이 ₩500 으로 잡혀 수금이 안 맞는다. */}
           <div>
-            <Label className="text-xs">금액 (원)</Label>
-            <Input
-              className="mt-1"
-              type="number"
-              min={0}
-              placeholder="예: 500000"
-              value={form.billed}
-              onChange={e => set('billed', e.target.value)}
-            />
+            <Label className="text-xs">
+              금액 <span className="text-muted-foreground font-normal">({form.currency === 'USD' ? '달러' : '원'})</span>
+            </Label>
+            <div className="mt-1 flex gap-2">
+              <div className="flex shrink-0 overflow-hidden rounded-md border">
+                {(['KRW', 'USD'] as const).map(c => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setForm(f => ({ ...f, currency: c }))}
+                    className={`px-2.5 text-sm transition-colors ${
+                      form.currency === c
+                        ? 'bg-white font-semibold text-gray-900 ring-1 ring-inset ring-gray-900'
+                        : 'text-gray-500 hover:bg-gray-50'
+                    }`}
+                  >
+                    {c === 'KRW' ? '₩' : '$'}
+                  </button>
+                ))}
+              </div>
+              <Input
+                type="number"
+                min={0}
+                placeholder={form.currency === 'USD' ? '예: 500' : '예: 500000'}
+                value={form.billed}
+                onChange={e => set('billed', e.target.value)}
+              />
+            </div>
+            {form.billed && Number(form.billed) > 0 && (
+              <p className="mt-1 text-[11px] font-medium">
+                {formatCurrency(Number(form.billed), form.currency)}
+              </p>
+            )}
             <p className="text-[10px] text-muted-foreground mt-1">세일즈한 서비스 금액. 재무 · 서비스관리에서 수금 처리됩니다.</p>
           </div>
           {/* 환불 (기존 항목만) */}
@@ -1889,7 +1916,7 @@ function ECActivityDialog({ studentId, activity, trigger, createdBy, canEdit }: 
               {isRefundCompleted ? (
                 <div className="mt-1 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
                   환불완료
-                  {activity.refundAmount != null && <> · <span className="font-mono">{formatCurrency(activity.refundAmount, 'KRW')}</span></>}
+                  {activity.refundAmount != null && <> · <span className="font-mono">{formatCurrency(activity.refundAmount, activity.currency === 'USD' ? 'USD' : 'KRW')}</span></>}
                   {activity.refundDate && <> · {activity.refundDate}</>}
                   {activity.refundReason && <p className="text-xs text-rose-600 mt-1 whitespace-pre-wrap">사유: {activity.refundReason}</p>}
                   <p className="text-[10px] text-rose-400 mt-0.5">재무 담당자가 환불 처리를 완료했습니다.</p>

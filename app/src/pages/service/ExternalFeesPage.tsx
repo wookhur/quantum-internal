@@ -26,6 +26,7 @@ import {
 } from '@/hooks/useServiceProgramFees'
 import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { compareStudentsKo, studentPickerLabel } from '@/lib/studentDisplay'
+import { sumByCurrency, presentCurrencies, type ByCurrency } from '@/lib/feeTotals'
 import { useUpdateECActivity } from '@/hooks/useECActivities'
 import { useUpdateAcademicSupport } from '@/hooks/useAcademicSupport'
 import { useDefaultRates, usePartnerRateMap, normalizePartner, rateForTeam, type ContributorTeam } from '@/hooks/usePartnerCommissionRates'
@@ -103,6 +104,28 @@ export function CollectionStatusBadge({ status }: { status: CollectionStatus }) 
     return <Badge variant="outline" className="text-slate-500 border-slate-300 bg-slate-50 gap-1" title={t('svcpay.cancelledHint')}><Ban className="size-3" /> {t('svcpay.cancelled')}</Badge>
   }
   return <Badge variant="outline" className="text-amber-600 border-amber-200 gap-1"><Clock className="size-3" /> {t('svcpay.unpaid')}</Badge>
+}
+
+/**
+ * 합계 칸 — 통화마다 한 줄.
+ *
+ * 원화와 달러를 더해 한 줄로 적으면 원화처럼 보이는 엉뚱한 수가 된다. 전부 원화인
+ * 동안은 한 줄만 나오므로 쓰던 화면과 같고, 달러 건이 생기면 그때 줄이 하나 는다.
+ */
+function MoneyStat({ value, className = '' }: { value: ByCurrency; className?: string }) {
+  const shown = presentCurrencies(value)
+  return (
+    <div className="mt-1">
+      {shown.map((c, i) => (
+        <div
+          key={c}
+          className={`font-bold tabular-nums ${i === 0 ? 'text-2xl' : 'text-lg'} ${className}`}
+        >
+          {formatCurrency(value[c], c)}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export function ExternalFeesPage() {
@@ -192,13 +215,15 @@ export function ExternalFeesPage() {
     )
   }, [fees, search])
 
-  const totalBilled = fees.reduce((s, f) => s + (f.billedAmount || 0), 0)
+  // 통화는 섞지 않는다 — 달러 건 한 줄이 섞이면 원화처럼 보이는 엉뚱한 합이 나온다.
+  const totalBilled = sumByCurrency(fees, f => f.billedAmount)
   // 발생취소도 입금일이 있으면 돈은 들어온 것이다 — 수금액에서 빼면 장부가 비어 보인다
-  const collected = fees.filter(feeCollected).reduce((s, f) => s + (f.billedAmount || 0), 0)
+  const collected = sumByCurrency(fees.filter(feeCollected), f => f.billedAmount)
   // 총 인센티브 = 수금 완료된 항목의 (기여자별 적용 수수료율 합계). 발생취소는 제외.
-  const totalIncentive = fees
-    .filter(feeIncentivePayable)
-    .reduce((s, f) => { const r = ratesFor(f.label); return s + incentiveOf(f, autoTeam, r.salesRate, r.serviceRate) }, 0)
+  const totalIncentive = sumByCurrency(
+    fees.filter(feeIncentivePayable),
+    f => { const r = ratesFor(f.label); return incentiveOf(f, autoTeam, r.salesRate, r.serviceRate) },
+  )
 
   const selected = selectedId ? fees.find(f => f.id === selectedId) ?? null : null
 
@@ -230,19 +255,19 @@ export function ExternalFeesPage() {
         <Card className="border-l-[3px] border-l-orange-400">
           <CardContent className="py-3 px-4">
             <div className="text-xs text-muted-foreground">{t('svcpay.statBilled')}</div>
-            <div className="text-2xl font-bold mt-1">{formatCurrency(totalBilled)}</div>
+            <MoneyStat value={totalBilled} />
           </CardContent>
         </Card>
         <Card className="border-l-[3px] border-l-emerald-400">
           <CardContent className="py-3 px-4">
             <div className="text-xs text-muted-foreground">{t('svcpay.statCollected')}</div>
-            <div className="text-2xl font-bold text-emerald-600 mt-1">{formatCurrency(collected)}</div>
+            <MoneyStat value={collected} className="text-emerald-600" />
           </CardContent>
         </Card>
         <Card className="border-l-[3px] border-l-blue-400">
           <CardContent className="py-3 px-4">
             <div className="text-xs text-muted-foreground">{t('svcpay.statIncentive')}</div>
-            <div className="text-2xl font-bold text-blue-600 mt-1">{formatCurrency(totalIncentive)}</div>
+            <MoneyStat value={totalIncentive} className="text-blue-600" />
           </CardContent>
         </Card>
       </div>
