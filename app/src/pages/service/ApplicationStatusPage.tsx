@@ -154,7 +154,12 @@ function ApplicationStatusTable({ onBack }: { onBack: () => void }) {
   }, [rows, search, editorFilter, kindFilter])
 
   /**
-   * 에디터별 원서 수 — 관리비를 누구에게 얼마나 줘야 하는지의 근거.
+   * 에디터별 원서 수 — 누가 몇 개를 맡았는지, 담당 분담 현황.
+   *
+   * 돈의 근거가 아니다. 관리비는 원서·에세이 서비스 플랜이 정하고, 정규직 담당자는
+   * 학생 담당이 곧 업무라 관리비가 따로 나가지 않는다. 여기 적힌 수를 지급 근거로
+   * 읽으면 안 나갈 돈을 계산하게 된다.
+   *
    * 지금 걸러 보고 있는 범위 안에서만 센다.
    */
   const byEditor = useMemo(() => {
@@ -228,13 +233,14 @@ function ApplicationStatusTable({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
-      {/* 에디터별 — 관리비를 누구에게 얼마나 줘야 하는지의 근거.
-          학교마다 담당이 다를 수 있으므로 학생 수가 아니라 원서 수로 센다. */}
+      {/* 에디터별 담당 분담 — 학교마다 담당이 다를 수 있으므로 학생 수가 아니라 원서 수로 센다.
+          지급 근거가 아니다(위 byEditor 주석 참고). */}
       {byEditor.length > 0 && (
         <Card className="py-0">
           <CardContent className="px-3 py-2.5">
             <div className="mb-1.5 text-[11px] text-muted-foreground">
-              에디터별 원서 수 <span className="opacity-70">· 지금 보고 있는 범위 · 눌러서 걸러 보기</span>
+              에디터별 담당 원서 수{' '}
+              <span className="opacity-70">· 지금 보고 있는 범위 · 눌러서 걸러 보기 · 지급 금액과는 별개입니다</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {byEditor.map(e => {
