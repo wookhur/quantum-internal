@@ -444,7 +444,7 @@ export function Student360Page({ scope = 'consulting' }: { scope?: StudentScope 
     if (belongs === scope) return
     navigate(
       belongs === 'application'
-        ? `/service/applications?view=students&student=${studentParam}`
+        ? `/service/applications?student=${studentParam}`
         : `/service/student-360?student=${studentParam}`,
       { replace: true },
     )
@@ -647,18 +647,18 @@ export function Student360Page({ scope = 'consulting' }: { scope?: StudentScope 
     <div className="flex flex-col lg:flex-row gap-4 h-[calc(100vh-3.5rem)] -m-3 md:-m-6 p-3 md:p-6">
       {/* ── Student list ── */}
       <div className="lg:w-80 shrink-0 flex flex-col">
-        {/* 원서 현황 안에 들어와 있을 때는 표로 돌아갈 길을 열어 둔다 */}
+        {/* 한 장으로 보는 현황 표는 같은 주소의 다른 보기다 */}
         {scope === 'application' && (
           <Link
-            to="/service/applications"
+            to="/service/applications?view=table"
             className="mb-1.5 inline-flex w-fit items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
           >
-            ← 원서 현황 표로
+            원서 현황 표 보기 →
           </Link>
         )}
         <div className="flex items-center justify-between mb-3">
           <h1 className="text-lg font-bold">
-            {scope === 'application' ? '📝 원서서비스 학생' : t('nav.student360')}{' '}
+            {t(scope === 'application' ? 'nav.applicationStatus' : 'nav.student360')}{' '}
             <span className="text-muted-foreground font-normal">({filtered.length})</span>
           </h1>
           {canEdit && (

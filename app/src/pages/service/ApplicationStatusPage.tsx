@@ -54,24 +54,24 @@ interface Row {
 /**
  * 원서 현황 — 두 가지 보기.
  *
- *   표      : 학생 × 에디터 × 원서 수 × 합·불·대기. 한 장으로 보는 쪽.
- *   학생 관리 : Student 360 과 같은 구성으로, 원서서비스 학생의 원서를 직접 입력·수정하는 쪽.
+ *   학생 (기본) : Student 360 과 똑같은 구성. 왼쪽 학생 목록, 오른쪽 학생 정보부터
+ *                 원서·에세이·미팅까지 전부 같은 순서로 나온다. 원서서비스 학생이
+ *                 Student 360 에서 빠져 이쪽으로 왔으므로, 하던 일을 그대로 할 수
+ *                 있어야 한다 — 그래서 들어오면 이 화면이다.
+ *   표          : 학생 × 에디터 × 원서 수 × 합·불·대기 를 한 장으로(`?view=table`).
  *
- * 원서서비스만 신청한 학생은 Student 360 에서 빠지고 이쪽으로 왔으므로, 그 학생들의
- * 원서를 고칠 자리가 이 화면 안에 반드시 있어야 한다. 그래서 별도 메뉴가 아니라
- * 같은 주소(`?view=students`)의 보기 전환으로 둔다 — 권한도 원서 현황 하나로 끝난다.
+ * 별도 메뉴가 아니라 같은 주소 안의 보기 전환으로 둔다 — 권한도 원서 현황 하나로 끝난다.
  */
 export function ApplicationStatusPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  // ?student= 가 붙어 들어오면(표에서 '원서 입력'을 눌렀거나 Student 360 이 넘겨준 링크)
-  // 곧장 학생 관리 쪽을 연다.
-  const studentsView = searchParams.get('view') === 'students' || !!searchParams.get('student')
 
-  if (studentsView) return <Student360Page scope="application" />
-  return <ApplicationStatusTable onOpenStudents={() => setSearchParams({ view: 'students' })} />
+  if (searchParams.get('view') === 'table') {
+    return <ApplicationStatusTable onBack={() => setSearchParams({})} />
+  }
+  return <Student360Page scope="application" />
 }
 
-function ApplicationStatusTable({ onOpenStudents }: { onOpenStudents: () => void }) {
+function ApplicationStatusTable({ onBack }: { onBack: () => void }) {
   const { data: students = [], isLoading } = useServiceStudents()
   const { data: appsByStudent } = useAllStudentApplications()
   const { data: contracts = [] } = useContracts()
@@ -195,9 +195,8 @@ function ApplicationStatusTable({ onOpenStudents }: { onOpenStudents: () => void
         <span className="text-sm text-muted-foreground">
           학생별 원서 수 · 지원 학교 · 합불 · 배정된 에세이에디터
         </span>
-        {/* 원서서비스 학생은 Student 360 에서 빠졌으므로 입력·수정은 여기서 한다 */}
-        <Button size="sm" variant="outline" className="ml-auto" onClick={onOpenStudents}>
-          <Users className="mr-1 size-4" /> 학생 관리 · 원서 입력
+        <Button size="sm" variant="outline" className="ml-auto" onClick={onBack}>
+          <Users className="mr-1 size-4" /> 학생 목록으로
         </Button>
       </div>
 
@@ -481,7 +480,7 @@ function AppList({ row }: { row: Row }) {
   const filledApps = apps.filter(a => (a.university || '').trim())
   const appOnly = isApplicationOnly(student)
   const link = appOnly
-    ? `/service/applications?view=students&student=${student.id}`
+    ? `/service/applications?student=${student.id}`
     : `/service/student-360?student=${student.id}`
   return (
     <div className="space-y-2">
