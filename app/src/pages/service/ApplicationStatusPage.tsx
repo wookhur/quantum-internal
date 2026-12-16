@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import {
-  Search, ChevronRight, ChevronDown, PenTool, FileText, ExternalLink, AlertTriangle,
+  Search, ChevronRight, ChevronDown, PenTool, FileText, ExternalLink, AlertTriangle, Users,
 } from 'lucide-react'
 import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { useAllStudentApplications, type StudentApplication } from '@/hooks/useStudentApplications'
@@ -24,7 +24,7 @@ import { useContracts } from '@/hooks/useContracts'
 import { matchContractForStudent } from '@/lib/studentContractMatch'
 import { isApplicationOnly, isPaidStudent } from '@/lib/serviceType'
 import { compareStudentsKo, studentPickerLabel } from '@/lib/studentDisplay'
-import { isArchivedStatus } from '@/pages/service/Student360Page'
+import { isArchivedStatus, Student360Page } from '@/pages/service/Student360Page'
 import type { ServiceStudent } from '@/types'
 
 /** 지원 상태별 칩 색. 결과가 난 것(합·불·대기)만 눈에 띄게 하고 나머지는 조용하게 둔다. */
@@ -51,14 +51,36 @@ interface Row {
   noContract: boolean
 }
 
+/**
+ * 원서 현황 — 두 가지 보기.
+ *
+ *   표      : 학생 × 에디터 × 원서 수 × 합·불·대기. 한 장으로 보는 쪽.
+ *   학생 관리 : Student 360 과 같은 구성으로, 원서서비스 학생의 원서를 직접 입력·수정하는 쪽.
+ *
+ * 원서서비스만 신청한 학생은 Student 360 에서 빠지고 이쪽으로 왔으므로, 그 학생들의
+ * 원서를 고칠 자리가 이 화면 안에 반드시 있어야 한다. 그래서 별도 메뉴가 아니라
+ * 같은 주소(`?view=students`)의 보기 전환으로 둔다 — 권한도 원서 현황 하나로 끝난다.
+ */
 export function ApplicationStatusPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  // ?student= 가 붙어 들어오면(표에서 '원서 입력'을 눌렀거나 Student 360 이 넘겨준 링크)
+  // 곧장 학생 관리 쪽을 연다.
+  const studentsView = searchParams.get('view') === 'students' || !!searchParams.get('student')
+
+  if (studentsView) return <Student360Page scope="application" />
+  return <ApplicationStatusTable onOpenStudents={() => setSearchParams({ view: 'students' })} />
+}
+
+function ApplicationStatusTable({ onOpenStudents }: { onOpenStudents: () => void }) {
   const { data: students = [], isLoading } = useServiceStudents()
   const { data: appsByStudent } = useAllStudentApplications()
   const { data: contracts = [] } = useContracts()
 
   const [search, setSearch] = useState('')
   const [editorFilter, setEditorFilter] = useState('all')
-  const [kindFilter, setKindFilter] = useState<'all' | 'application' | 'consulting'>('all')
+  // 이 화면 몫은 원서서비스 학생이다. 컨설팅 학생의 원서까지 보고 싶을 때(학교별 합격
+  // 통계 같은 것)만 드롭다운에서 범위를 넓힌다.
+  const [kindFilter, setKindFilter] = useState<'all' | 'application' | 'consulting'>('application')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const toggle = (id: string) => setExpanded(prev => {
@@ -167,12 +189,16 @@ export function ApplicationStatusPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <PenTool className="size-5 text-primary" />
         <h1 className="text-2xl font-bold">원서 현황</h1>
         <span className="text-sm text-muted-foreground">
           학생별 원서 수 · 지원 학교 · 합불 · 배정된 에세이에디터
         </span>
+        {/* 원서서비스 학생은 Student 360 에서 빠졌으므로 입력·수정은 여기서 한다 */}
+        <Button size="sm" variant="outline" className="ml-auto" onClick={onOpenStudents}>
+          <Users className="mr-1 size-4" /> 학생 관리 · 원서 입력
+        </Button>
       </div>
 
       {/* 합계 — 지금 걸러 보고 있는 범위의 합이다 */}
@@ -279,11 +305,11 @@ export function ApplicationStatusPage() {
                 <SelectItem value="consulting">컨설팅만</SelectItem>
               </SelectContent>
             </Select>
-            {(search || editorFilter !== 'all' || kindFilter !== 'all') && (
+            {(search || editorFilter !== 'all' || kindFilter !== 'application') && (
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => { setSearch(''); setEditorFilter('all'); setKindFilter('all') }}
+                onClick={() => { setSearch(''); setEditorFilter('all'); setKindFilter('application') }}
               >
                 필터 해제 ✕
               </Button>
@@ -444,11 +470,19 @@ function StatCard({ label, value, unit, tone, hint }: {
   )
 }
 
-/** 펼친 줄 — 어느 학교에 어떤 유형으로 냈고 결과가 무엇인지. 수정은 Student 360 에서 한다. */
+/**
+ * 펼친 줄 — 어느 학교에 어떤 유형으로 냈고 결과가 무엇인지.
+ *
+ * 고치러 가는 자리는 그 학생이 사는 화면이다. 원서서비스만 신청한 학생은 이 화면의
+ * 학생 관리 쪽에, 컨설팅 학생은 Student 360 에 있다.
+ */
 function AppList({ row }: { row: Row }) {
   const { apps, student, target, counts } = row
   const filledApps = apps.filter(a => (a.university || '').trim())
-  const link = `/service/student-360?student=${student.id}`
+  const appOnly = isApplicationOnly(student)
+  const link = appOnly
+    ? `/service/applications?view=students&student=${student.id}`
+    : `/service/student-360?student=${student.id}`
   return (
     <div className="space-y-2">
       {filledApps.length === 0 ? (
@@ -489,7 +523,8 @@ function AppList({ row }: { row: Row }) {
         {counts.blank > 0 && <span>상태 미입력 {counts.blank}칸</span>}
         {counts.notApplying > 0 && <span>지원안함 {counts.notApplying}칸</span>}
         <Link to={link} className="inline-flex items-center gap-1 underline hover:text-foreground">
-          <FileText className="size-3" /> Student 360 에서 수정 <ExternalLink className="size-3" />
+          <FileText className="size-3" /> {appOnly ? '원서 입력·수정' : 'Student 360 에서 수정'}{' '}
+          <ExternalLink className="size-3" />
         </Link>
       </div>
     </div>

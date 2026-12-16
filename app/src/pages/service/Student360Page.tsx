@@ -19,7 +19,7 @@ import {
   Lock, Unlock, MessageSquare, Send, Flag, PhoneCall, Compass, Users,
   PenTool, BookText, FolderArchive, Languages, Download, Upload, ArrowRight,
 } from 'lucide-react'
-import { useSearchParams, useLocation, useNavigate } from 'react-router-dom'
+import { useSearchParams, useLocation, useNavigate, Link } from 'react-router-dom'
 import { useT, useLanguage } from '@/i18n/LanguageContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { useCanEdit } from '@/hooks/usePermissions'
@@ -371,7 +371,18 @@ function normalizeDiaryEntry<T>(entry: T): T {
   return entry
 }
 
-export function Student360Page() {
+/**
+ * 이 화면이 어느 학생을 맡는가.
+ *
+ * 한 명이 Student 360 과 원서 현황에 동시에 나오면 두 화면 인원수를 더했을 때
+ * 전체가 안 맞는다. 그러면 그 숫자를 아무도 안 믿는다. 그래서 겹치지 않게 나눈다.
+ *
+ *   consulting  — 컨설팅(= 컨설팅만 / 컨설팅+원서서비스). Student 360.
+ *   application — 원서서비스만 신청한 학생. 원서 현황.
+ */
+export type StudentScope = 'consulting' | 'application'
+
+export function Student360Page({ scope = 'consulting' }: { scope?: StudentScope } = {}) {
   const t = useT()
   const { user } = useAuth()
   const canEdit = useCanEdit(useLocation().pathname)
@@ -413,7 +424,31 @@ export function Student360Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studentParam])
 
-  const { data: students = [], isLoading } = useServiceStudents()
+  const { data: allStudents = [], isLoading } = useServiceStudents()
+  /**
+   * 이 화면 몫의 학생만 남긴다. 아래 계산(필터 드롭다운·2×2·탭 인원수·선택된 학생)은
+   * 전부 이 `students` 하나만 본다 — 여기서 한 번 거르면 나머지는 자동으로 맞는다.
+   */
+  const students = useMemo(
+    () => allStudents.filter(s => isApplicationOnly(s) === (scope === 'application')),
+    [allStudents, scope],
+  )
+
+  // 다른 화면 몫인 학생을 가리키는 링크(알림 '자세히 보기', KPI 표 등)로 들어오면
+  // 빈 화면을 보여주는 대신 그 학생이 사는 화면으로 넘겨준다.
+  useEffect(() => {
+    if (!studentParam) return
+    const s = allStudents.find(x => x.id === studentParam)
+    if (!s) return
+    const belongs: StudentScope = isApplicationOnly(s) ? 'application' : 'consulting'
+    if (belongs === scope) return
+    navigate(
+      belongs === 'application'
+        ? `/service/applications?view=students&student=${studentParam}`
+        : `/service/student-360?student=${studentParam}`,
+      { replace: true },
+    )
+  }, [studentParam, allStudents, scope, navigate])
 
   // ── Mentor 계정 게이팅: 멘토관리에 등록된 사람(이메일 매칭)은 Mentor Support 섹션만, 배정된 학생만 열람 ──
   const { data: gateMentors = [] } = useMentors()
@@ -612,9 +647,18 @@ export function Student360Page() {
     <div className="flex flex-col lg:flex-row gap-4 h-[calc(100vh-3.5rem)] -m-3 md:-m-6 p-3 md:p-6">
       {/* ── Student list ── */}
       <div className="lg:w-80 shrink-0 flex flex-col">
+        {/* 원서 현황 안에 들어와 있을 때는 표로 돌아갈 길을 열어 둔다 */}
+        {scope === 'application' && (
+          <Link
+            to="/service/applications"
+            className="mb-1.5 inline-flex w-fit items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+          >
+            ← 원서 현황 표로
+          </Link>
+        )}
         <div className="flex items-center justify-between mb-3">
           <h1 className="text-lg font-bold">
-            {t('nav.student360')}{' '}
+            {scope === 'application' ? '📝 원서서비스 학생' : t('nav.student360')}{' '}
             <span className="text-muted-foreground font-normal">({filtered.length})</span>
           </h1>
           {canEdit && (
@@ -736,6 +780,7 @@ export function Student360Page() {
             숫자를 더해도 전체가 안 나온다. 칸을 더하면 줄이, 줄을 더하면 전체가 된다. */}
         {!showArchive && (
           <ServiceTypePanel
+            kinds={scope === 'application' ? ['application'] : ['consulting']}
             breakdown={serviceBreakdown}
             filter={serviceFilter}
             onChange={setServiceFilter}
@@ -3581,7 +3626,12 @@ function IssueReportItem({ issue, studentId, userId, userName, isAdmin, canEdit,
  * 칸을 누르면 그 조합만, 줄·칸 머리를 누르면 그 축 전부를 본다. 같은 것을 다시
  * 누르면 풀린다 — 한번 좁히면 못 돌아가는 화면은 결국 안 쓰게 된다.
  */
-function ServiceTypePanel({ breakdown, filter, onChange, noContractCount, noContractOnly, onToggleNoContract }: {
+function ServiceTypePanel({ kinds, breakdown, filter, onChange, noContractCount, noContractOnly, onToggleNoContract }: {
+  /**
+   * 이 화면에 실제로 있는 서비스 종류. 화면이 한 종류만 맡으면 줄이 하나뿐이라
+   * 세로축이 의미가 없어진다 — 그때는 '계' 줄도 빼서 같은 숫자를 두 번 안 적는다.
+   */
+  kinds: ServiceKind[]
   breakdown: ServiceBreakdown
   filter: ServiceFilter
   onChange: (f: ServiceFilter) => void
@@ -3618,20 +3668,32 @@ function ServiceTypePanel({ breakdown, filter, onChange, noContractCount, noCont
         <span className="text-center font-medium text-gray-500">🎓 장학</span>
         <span className="text-center font-medium text-gray-500">계</span>
 
-        <span className="self-center pr-1 font-medium text-gray-600">컨설팅</span>
-        {cell('consulting', 'paid', b.cells['consulting-paid'], '유료 컨설팅')}
-        {cell('consulting', 'scholarship', b.cells['consulting-scholarship'], '장학 컨설팅')}
-        {cell('consulting', 'all', b.byKind.consulting, '컨설팅')}
+        {kinds.includes('consulting') && (
+          <>
+            <span className="self-center pr-1 font-medium text-gray-600">컨설팅</span>
+            {cell('consulting', 'paid', b.cells['consulting-paid'], '유료 컨설팅')}
+            {cell('consulting', 'scholarship', b.cells['consulting-scholarship'], '장학 컨설팅')}
+            {cell('consulting', 'all', b.byKind.consulting, '컨설팅')}
+          </>
+        )}
 
-        <span className="self-center pr-1 font-medium text-gray-600">📝 원서</span>
-        {cell('application', 'paid', b.cells['application-paid'], '유료 원서서비스')}
-        {cell('application', 'scholarship', b.cells['application-scholarship'], '장학 원서서비스')}
-        {cell('application', 'all', b.byKind.application, '원서서비스')}
+        {kinds.includes('application') && (
+          <>
+            <span className="self-center pr-1 font-medium text-gray-600">📝 원서</span>
+            {cell('application', 'paid', b.cells['application-paid'], '유료 원서서비스')}
+            {cell('application', 'scholarship', b.cells['application-scholarship'], '장학 원서서비스')}
+            {cell('application', 'all', b.byKind.application, '원서서비스')}
+          </>
+        )}
 
-        <span className="self-center pr-1 font-medium text-gray-500">계</span>
-        {cell('all', 'paid', b.paid, '유료')}
-        {cell('all', 'scholarship', b.scholarship, '장학')}
-        <span className="self-center text-center font-semibold tabular-nums text-gray-700">{b.total}</span>
+        {kinds.length > 1 && (
+          <>
+            <span className="self-center pr-1 font-medium text-gray-500">계</span>
+            {cell('all', 'paid', b.paid, '유료')}
+            {cell('all', 'scholarship', b.scholarship, '장학')}
+            <span className="self-center text-center font-semibold tabular-nums text-gray-700">{b.total}</span>
+          </>
+        )}
       </div>
       {isFiltering(filter) && (
         <button

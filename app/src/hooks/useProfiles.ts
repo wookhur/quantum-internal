@@ -395,7 +395,9 @@ export const OPEN_TO_ALL_ROUTES: string[] = ['/partner/tutors', '/common/meeting
  * 원본보다 더 많은 것이 보이는 화면은 여기 넣으면 안 된다.
  */
 export const COMPANION_ROUTES: Record<string, string[]> = {
-  // 원서 현황 = Student 360 의 원서 칸을 학생별로 모아 본 것. 새 정보는 없다.
+  // 원서 현황 = Student 360 에 있던 원서서비스 학생이 옮겨 간 곳. 같은 service_students 를
+  // 나눠 본 것일 뿐, 전에 Student 360 에서 보이던 것보다 늘어나지 않는다. 자동으로 같이
+  // 열어 주지 않으면 Student 360 만 받은 사람이 원서서비스 학생을 통째로 못 보게 된다.
   '/service/student-360': ['/service/applications'],
 }
 
