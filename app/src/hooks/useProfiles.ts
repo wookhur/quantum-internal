@@ -178,6 +178,7 @@ export const NAV_ROUTE_DEFS: NavRouteDef[] = [
   // ── Service ──
   { path: '/service/dashboard', labelKey: 'nav.serviceDashboard', module: 'service' },
   { path: '/service/student-360', labelKey: 'nav.student360', module: 'service' },
+  { path: '/service/applications', labelKey: 'nav.applicationStatus', module: 'service' },
   { path: '/service/weekly-report', labelKey: 'nav.weeklyReport', module: 'service' },
   { path: '/service/external-fees', labelKey: 'nav.externalFees', module: 'finance' },
   // ── Finance ──
@@ -384,6 +385,20 @@ export const PARTNER_BOARD_ROUTES: string[] = ['/partner/students', '/partner/co
 /** 전 직원에게 열람·편집 오픈되는 게시판(역할·모듈·커스텀 설정과 무관하게 항상 허용) */
 export const OPEN_TO_ALL_ROUTES: string[] = ['/partner/tutors', '/common/meeting-agenda', '/common/expense-requests']
 
+/**
+ * 딸림 게시판 — 원본과 같은 자료를 다르게 보여 줄 뿐인 화면.
+ *
+ * 게시판이 새로 생기면 권한을 한 사람씩 다시 줘야 하는데, 원본에서 이미 볼 수
+ * 있는 것만 모아 보여 주는 화면까지 그러면 '자물쇠 걸린 새 메뉴'가 남는다.
+ * 여기 적은 짝은 원본을 보는 사람이 같이 본다.
+ *
+ * 원본보다 더 많은 것이 보이는 화면은 여기 넣으면 안 된다.
+ */
+export const COMPANION_ROUTES: Record<string, string[]> = {
+  // 원서 현황 = Student 360 의 원서 칸을 학생별로 모아 본 것. 새 정보는 없다.
+  '/service/student-360': ['/service/applications'],
+}
+
 /** Get all route paths for a module */
 export function getRoutesForModule(mod: FeatureModule): string[] {
   return NAV_ROUTE_DEFS.filter(r => r.module === mod).map(r => r.path)
@@ -543,6 +558,15 @@ export function getEffectiveRoutes(
     for (const r of OPEN_TO_ALL_ROUTES) set.add(r)
     result = [...set]
   }
+  // 딸림 게시판 — 원본 게시판을 보는 사람은 같이 본다
+  {
+    const set = new Set(result)
+    for (const [source, companions] of Object.entries(COMPANION_ROUTES)) {
+      if (!set.has(source)) continue
+      for (const c of companions) set.add(c)
+    }
+    result = [...set]
+  }
   return result
 }
 
@@ -569,6 +593,12 @@ export function getEffectiveEditRoutes(
     const editable = new Set(custom.editRoutes)
     // 전 직원 오픈 게시판은 편집도 항상 허용
     for (const r of OPEN_TO_ALL_ROUTES) editable.add(r)
+    // 딸림 게시판은 원본과 같은 권한 — 원본을 고칠 수 있으면 여기서도 고친다.
+    // (열람과 기준이 다르면 '보이는데 아무것도 안 되는' 화면이 된다)
+    for (const [source, companions] of Object.entries(COMPANION_ROUTES)) {
+      if (!editable.has(source)) continue
+      for (const c of companions) editable.add(c)
+    }
     return viewable.filter(r => editable.has(r))
   }
   // 레거시/기본: 보이는 게시판 전부 편집 허용
