@@ -2080,18 +2080,36 @@ function AppRow({ studentId, app, index, canEdit, editorOptions, defaultEditor }
   const [appType, setAppType] = useState(app?.appType || '')
   const [deadline, setDeadline] = useState(app?.deadline || '')
   const [essayEditor, setEssayEditor] = useState(app?.essayEditor || '')
+  // 지망 전공 1·2·3 — 학교마다 다르게 쓴다
+  const [majors, setMajors] = useState<[string, string, string]>([
+    app?.major1 || '', app?.major2 || '', app?.major3 || '',
+  ])
   const savedId = useRef<string | undefined>(app?.id)
   useEffect(() => {
     if (app) {
       setUniversity(app.university || ''); setStatus(app.status || ''); setAppType(app.appType || '')
-      setDeadline(app.deadline || ''); setEssayEditor(app.essayEditor || ''); savedId.current = app.id
+      setDeadline(app.deadline || ''); setEssayEditor(app.essayEditor || '')
+      setMajors([app.major1 || '', app.major2 || '', app.major3 || ''])
+      savedId.current = app.id
     }
-  }, [app?.id, app?.university, app?.status, app?.appType, app?.deadline, app?.essayEditor])
+  }, [app?.id, app?.university, app?.status, app?.appType, app?.deadline, app?.essayEditor,
+      app?.major1, app?.major2, app?.major3])
 
   const persist = (patch: Partial<StudentApplication>) => {
     if (!canEdit) return
-    const next = { university, status, appType, deadline, essayEditor, ...patch }
-    if (!savedId.current && !next.university && !next.status && !next.appType && !next.deadline && !next.essayEditor) return
+    const next = {
+      university, status, appType, deadline, essayEditor,
+      major1: majors[0], major2: majors[1], major3: majors[2],
+      ...patch,
+    }
+    // 아직 한 번도 저장 안 된 빈 칸은 건드리지 않는다 — 칸만 만들어 두고 떠난 경우
+    const blank = (v?: string) => !(v || '').trim()
+    if (
+      !savedId.current &&
+      blank(next.university) && blank(next.status) && blank(next.appType) &&
+      blank(next.deadline) && blank(next.essayEditor) &&
+      blank(next.major1) && blank(next.major2) && blank(next.major3)
+    ) return
     upsert.mutate(
       { studentId, id: savedId.current, sortOrder: index, ...next },
       { onSuccess: (newId) => { if (newId && !savedId.current) savedId.current = newId as string } },
@@ -2104,8 +2122,19 @@ function AppRow({ studentId, app, index, canEdit, editorOptions, defaultEditor }
     ? [essayEditor, ...editorOptions]
     : editorOptions
 
+  const setMajor = (i: 0 | 1 | 2, v: string) => setMajors(m => {
+    const next = [...m] as [string, string, string]
+    next[i] = v
+    return next
+  })
+
+  // 전공 칸은 학교가 적힌 줄에만 편다 — 15칸이 통째로 두 줄이 되면 눈에 안 들어온다.
+  // 이미 적어 둔 전공이 있으면 학교가 비어 있어도 보여 줘야 지워지지 않은 걸 안다.
+  const showMajors = !!university.trim() || majors.some(m => m.trim())
+
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-white/70 px-2 py-1.5">
+    <div className="rounded-md border bg-white/70 px-2 py-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
       <span className="w-5 shrink-0 text-center text-xs text-muted-foreground tabular-nums">{index + 1}</span>
       <Input
         list={COLLEGE_DATALIST_ID}
@@ -2147,6 +2176,25 @@ function AppRow({ studentId, app, index, canEdit, editorOptions, defaultEditor }
           <Trash2 className="size-3.5" />
         </button>
       )}
+    </div>
+    {/* 지망 전공 — 학교 이름 아랫줄. 같은 학생도 학교마다 다르게 쓴다. */}
+    {showMajors && (
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6">
+        <span className="shrink-0 text-[11px] text-muted-foreground">전공</span>
+        {([0, 1, 2] as const).map(i => (
+          <Input
+            key={i}
+            value={majors[i]}
+            disabled={!canEdit}
+            onChange={e => setMajor(i, e.target.value)}
+            onBlur={() => persist({ [`major${i + 1}`]: majors[i].trim() } as Partial<StudentApplication>)}
+            placeholder={`${i + 1}지망`}
+            title={`${i + 1}지망 전공`}
+            className="h-7 min-w-[110px] flex-1 text-xs"
+          />
+        ))}
+      </div>
+    )}
     </div>
   )
 }

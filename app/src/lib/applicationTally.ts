@@ -53,6 +53,8 @@ export function effectiveEditor(
 export const PREPARING_STATUS = '준비중'
 export const SUBMITTED_STATUS = '제출완료'
 export const NOT_APPLYING_STATUS = '지원안함'
+/** 얼리에서 정시로 넘어간 것. 아직 결과가 아니다 — decidedCount 에 안 넣는다. */
+export const DEFERRED_STATUS = 'Deferred'
 
 /**
  * 상태별 전수 집계 — 현황 표에서 쓴다.
@@ -69,6 +71,8 @@ export interface AppStatusCounts {
   admitted: number
   rejected: number
   waitlisted: number
+  /** 얼리에서 정시로 넘어간 것 — 결과 아님 */
+  deferred: number
   notApplying: number
   /** 상태 칸이 비어 있는 줄 */
   blank: number
@@ -76,7 +80,7 @@ export interface AppStatusCounts {
 
 export const EMPTY_STATUS_COUNTS: AppStatusCounts = {
   filled: 0, preparing: 0, submitted: 0, admitted: 0,
-  rejected: 0, waitlisted: 0, notApplying: 0, blank: 0,
+  rejected: 0, waitlisted: 0, deferred: 0, notApplying: 0, blank: 0,
 }
 
 export function countApplicationStatuses(apps: TallyableApplication[]): AppStatusCounts {
@@ -90,6 +94,7 @@ export function countApplicationStatuses(apps: TallyableApplication[]): AppStatu
     else if (s === ADMITTED_STATUS) c.admitted += 1
     else if (s === REJECTED_STATUS) c.rejected += 1
     else if (s === WAITLIST_STATUS) c.waitlisted += 1
+    else if (s === DEFERRED_STATUS) c.deferred += 1
     else if (s === NOT_APPLYING_STATUS) c.notApplying += 1
     // 옵션에 없는 값을 손으로 적은 경우 — 어디에도 안 세고 filled 에만 남는다
   }
@@ -104,6 +109,7 @@ export function addStatusCounts(a: AppStatusCounts, b: AppStatusCounts): AppStat
     admitted: a.admitted + b.admitted,
     rejected: a.rejected + b.rejected,
     waitlisted: a.waitlisted + b.waitlisted,
+    deferred: a.deferred + b.deferred,
     notApplying: a.notApplying + b.notApplying,
     blank: a.blank + b.blank,
   }

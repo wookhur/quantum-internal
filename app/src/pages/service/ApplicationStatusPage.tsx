@@ -32,6 +32,8 @@ const STATUS_CHIP: Record<string, string> = {
   '합격': 'bg-emerald-50 text-emerald-700 border-emerald-200',
   '불합격': 'bg-rose-50 text-rose-700 border-rose-200',
   '대기(WL)': 'bg-amber-50 text-amber-700 border-amber-200',
+  // 결과가 아니라 '정시로 넘어갔다' 는 표시. 합·불과 헷갈리지 않게 다른 색으로 둔다.
+  'Deferred': 'bg-indigo-50 text-indigo-700 border-indigo-200',
   '제출완료': 'bg-blue-50 text-blue-700 border-blue-200',
   '준비중': 'bg-slate-50 text-slate-600 border-slate-200',
   '지원안함': 'bg-gray-100 text-gray-400 border-gray-200',
@@ -206,12 +208,18 @@ function ApplicationStatusTable({ onBack }: { onBack: () => void }) {
       </div>
 
       {/* 합계 — 지금 걸러 보고 있는 범위의 합이다 */}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
         <StatCard label="학생" value={visible.length} unit="명" />
         <StatCard label="적힌 원서" value={totals.filled} unit="개" />
         <StatCard label="합격" value={totals.admitted} tone="emerald" />
         <StatCard label="불합격" value={totals.rejected} tone="rose" />
         <StatCard label="대기(WL)" value={totals.waitlisted} tone="amber" />
+        <StatCard
+          label="Deferred"
+          value={totals.deferred}
+          tone="indigo"
+          hint="얼리에서 정시로 넘어간 원서입니다. 합격률 계산에는 들어가지 않습니다"
+        />
         <StatCard label="제출완료" value={totals.submitted} tone="blue" />
         <StatCard
           label="칸 비었음"
@@ -453,13 +461,14 @@ function StatCard({ label, value, unit, tone, hint }: {
   label: string
   value: number
   unit?: string
-  tone?: 'emerald' | 'rose' | 'amber' | 'blue' | 'slate'
+  tone?: 'emerald' | 'rose' | 'amber' | 'blue' | 'slate' | 'indigo'
   hint?: string
 }) {
   const color = tone === 'emerald' ? 'text-emerald-700'
     : tone === 'rose' ? 'text-rose-700'
     : tone === 'amber' ? 'text-amber-700'
     : tone === 'blue' ? 'text-blue-700'
+    : tone === 'indigo' ? 'text-indigo-700'
     : tone === 'slate' ? 'text-slate-700'
     : ''
   return (
@@ -507,6 +516,9 @@ function AppList({ row }: { row: Row }) {
                   STATUS_CHIP[a.status || ''] || 'bg-white text-gray-600 border-gray-200'
                 }`}
                 title={[
+                  [a.major1, a.major2, a.major3].filter(Boolean).length
+                    ? `전공 ${[a.major1, a.major2, a.major3].filter(Boolean).join(' / ')}`
+                    : '',
                   a.deadline ? `마감 ${a.deadline}` : '',
                   `담당 ${effectiveEditor(a, student)}${a.essayEditor ? '' : ' (학생 담당)'}`,
                 ].filter(Boolean).join(' · ')}
@@ -525,6 +537,7 @@ function AppList({ row }: { row: Row }) {
             결과 나온 원서 {decidedCount(counts)}개 — 합격 {counts.admitted} · 불합격 {counts.rejected} · 대기 {counts.waitlisted}
           </span>
         )}
+        {counts.deferred > 0 && <span className="text-indigo-700">Deferred {counts.deferred}개 — 정시로 넘어감</span>}
         {counts.blank > 0 && <span>상태 미입력 {counts.blank}칸</span>}
         {counts.notApplying > 0 && <span>지원안함 {counts.notApplying}칸</span>}
         <Link to={link} className="inline-flex items-center gap-1 underline hover:text-foreground">

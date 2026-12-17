@@ -6,8 +6,14 @@ export { tallyApplications, ADMITTED_STATUS, REJECTED_STATUS, WAITLIST_STATUS } 
 export type { AppTally } from '@/lib/applicationTally'
 
 // 원서 지원상태 · 지원유형 옵션 (드롭다운)
-export const APPLICATION_STATUSES = ['준비중', '제출완료', '합격', '불합격', '대기(WL)', '지원안함'] as const
-export const APPLICATION_TYPES = ['ED', 'ED2', 'EA', 'REA', 'RD', 'Rolling'] as const
+//
+// Deferred — 얼리에서 합·불이 안 나고 정시로 넘어간 것. 합격도 불합격도 아니고
+// 대기(WL)와도 다르다(WL 은 결과가 난 뒤 자리를 기다리는 것). 결과 나온 원서로
+// 안 센다 — 섞으면 합격률 분모가 부풀어 실제보다 낮게 나온다.
+//
+// UC — 캘리포니아 주립대 공동지원. 마감·전형이 따로 돌아 ED/EA 중 어디에도 안 들어간다.
+export const APPLICATION_STATUSES = ['준비중', '제출완료', '합격', '불합격', '대기(WL)', 'Deferred', '지원안함'] as const
+export const APPLICATION_TYPES = ['ED', 'ED2', 'EA', 'REA', 'RD', 'Rolling', 'UC'] as const
 
 export interface StudentApplication {
   id: string
@@ -25,6 +31,15 @@ export interface StudentApplication {
    * 비어 있으면 학생정보의 에세이에디터가 맡은 것으로 본다.
    */
   essayEditor?: string
+  /**
+   * 이 학교에 쓴 지망 전공 1·2·3.
+   *
+   * 학교마다 다르게 쓴다 — 같은 학생이 A 대학엔 CS, B 대학엔 Applied Math 로 넣는다.
+   * 학생정보에 한 벌만 적어 두면 어느 학교에 뭘 썼는지 되짚을 수 없어 학교별로 둔다.
+   */
+  major1?: string
+  major2?: string
+  major3?: string
   sortOrder: number
 }
 
@@ -37,6 +52,9 @@ function mapApp(r: Record<string, unknown>): StudentApplication {
     appType: (r.app_type as string) || undefined,
     deadline: (r.deadline as string) || undefined,
     essayEditor: (r.essay_editor as string) || undefined,
+    major1: (r.major1 as string) || undefined,
+    major2: (r.major2 as string) || undefined,
+    major3: (r.major3 as string) || undefined,
     sortOrder: (r.sort_order as number) ?? 0,
   }
 }
@@ -96,6 +114,9 @@ export function useUpsertStudentApplication() {
         app_type: a.appType ?? null,
         deadline: a.deadline || null,
         essay_editor: a.essayEditor || null,
+        major1: a.major1 || null,
+        major2: a.major2 || null,
+        major3: a.major3 || null,
         sort_order: a.sortOrder ?? 0,
         updated_at: new Date().toISOString(),
       }
