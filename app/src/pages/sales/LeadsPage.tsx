@@ -1,7 +1,7 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo } from 'react'
 import { homepageOriginBadge, reinquiryBadge, homepageTouch, latestInquiryDate } from '@/lib/homepageInquiry'
 import {
-  useSeminarsWithRegistrations, leadRegisteredForSeminar, latestSeminarRegistrationDate,
+  useSeminarsWithRegistrations, leadRegisteredForSeminar, leadRegisteredAt,
 } from '@/hooks/useSeminarPerformance'
 import { useT } from '@/i18n/LanguageContext'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -351,15 +351,15 @@ function LeadsTableView() {
   // 유입일과 재문의일 중 최신값으로 다시 정렬해 신규 리드와 같이 위로 올린다.
   // 홈페이지가 얼마나 일하고 있는지 보려면 '최초 유입이 홈페이지' 만으로는 부족하다.
   // 다른 경로로 들어온 뒤 홈페이지로 다시 문의한 리드까지 함께 묶어 봐야 한다.
-  // 세미나에 다시 신청한 것도 '또 연락 온 것' 이다 — 홈페이지 재문의와 같이 끌어올린다.
-  // 이미 리드인 사람이 세미나에 새로 신청하면 유입일이 그대로라 목록 아래에 묻혔다.
-  const touchDate = useCallback(
-    (l: Lead) => {
-      const inquiry = latestInquiryDate(l.leadDate, l.memo)
-      const reg = latestSeminarRegistrationDate(seminars, l)
-      return reg > inquiry ? reg : inquiry
-    },
-    [seminars],
+  //
+  // 세미나 재신청은 여기에 섞지 않는다. 리드 대부분이 세미나에서 들어오기 때문에,
+  // 세미나 신청일까지 정렬에 넣으면 화면에 적힌 리드일자와 줄 순서가 따로 놀아
+  // 목록이 뒤죽박죽으로 보인다. 어느 세미나에 누가 다시 신청했는지는 아래
+  // 세미나 필터로 본다 — 거를 때만 그 세미나 신청일 순으로 세운다.
+  /** 지금 걸러 보고 있는 세미나. 거르는 중이면 줄마다 그 세미나 신청일을 같이 적는다. */
+  const activeSeminar = useMemo(
+    () => (seminarFilter === 'all' ? undefined : seminars.find((s) => s.id === seminarFilter)),
+    [seminarFilter, seminars],
   )
 
   const sortedLeads = useMemo(() => {
@@ -376,10 +376,16 @@ function LeadsTableView() {
     }
     if (seminarFilter !== 'all') {
       const s = seminars.find((x) => x.id === seminarFilter)
-      filtered = s ? filtered.filter((l) => leadRegisteredForSeminar(s, l)) : []
+      if (!s) return []
+      // 이 세미나를 걸러 볼 때는 '언제 신청했나' 가 보고 싶은 것이라 신청일 순으로.
+      return filtered
+        .filter((l) => leadRegisteredForSeminar(s, l))
+        .sort((a, b) => leadRegisteredAt(s, b).localeCompare(leadRegisteredAt(s, a)))
     }
-    return [...filtered].sort((a, b) => touchDate(b).localeCompare(touchDate(a)))
-  }, [allLeads, residenceFilter, homepageFilter, seminarFilter, seminars, touchDate])
+    return [...filtered].sort((a, b) =>
+      latestInquiryDate(b.leadDate, b.memo).localeCompare(latestInquiryDate(a.leadDate, a.memo)),
+    )
+  }, [allLeads, residenceFilter, homepageFilter, seminarFilter, seminars])
 
   /**
    * 세미나별 '신청자 중 리드로 잡힌 수'.
@@ -884,6 +890,13 @@ function LeadsTableView() {
                             {reinquired && (
                               <span className="block text-[10px] text-muted-foreground" title="처음 유입된 날">
                                 최초 {formatDate(origin)}
+                              </span>
+                            )}
+                            {/* 세미나를 걸러 보는 중이면 줄 순서의 근거(그 세미나 신청일)를 같이 적는다 */}
+                            {activeSeminar && (
+                              <span className="block text-[10px] font-medium text-violet-700"
+                                    title={`${activeSeminar.title} 신청일 (목록 정렬 기준)`}>
+                                🎓 {formatDate(leadRegisteredAt(activeSeminar, lead))} 신청
                               </span>
                             )}
                           </>
