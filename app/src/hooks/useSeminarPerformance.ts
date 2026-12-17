@@ -139,17 +139,25 @@ export function leadRegisteredAt(
   return ''
 }
 
+/** 이 리드가 마지막으로 신청한 세미나와 그 날짜. 신청 이력이 없으면 undefined. */
+export function latestSeminarRegistration(
+  seminars: SeminarLite[],
+  lead: { phone?: string; email?: string; parentName?: string; studentName?: string },
+): { date: string; title: string } | undefined {
+  let best: { date: string; title: string } | undefined
+  for (const s of seminars) {
+    const at = leadRegisteredAt(s, lead)
+    if (at && (!best || at > best.date)) best = { date: at, title: s.title }
+  }
+  return best
+}
+
 /** 이 리드가 세미나에 마지막으로 신청한 날(YYYY-MM-DD). 없으면 빈 문자열. */
 export function latestSeminarRegistrationDate(
   seminars: SeminarLite[],
   lead: { phone?: string; email?: string; parentName?: string; studentName?: string },
 ): string {
-  let latest = ''
-  for (const s of seminars) {
-    const at = leadRegisteredAt(s, lead)
-    if (at > latest) latest = at
-  }
-  return latest
+  return latestSeminarRegistration(seminars, lead)?.date || ''
 }
 
 /** Seminars a lead attended (for the lead-card attendance badge). */

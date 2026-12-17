@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react'
 import { homepageOriginBadge, reinquiryBadge, homepageTouch, latestInquiryDate } from '@/lib/homepageInquiry'
 import {
   useSeminarsWithRegistrations, leadRegisteredForSeminar, leadRegisteredAt,
+  latestSeminarRegistration,
 } from '@/hooks/useSeminarPerformance'
 import { useT } from '@/i18n/LanguageContext'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -893,12 +894,24 @@ function LeadsTableView() {
                               </span>
                             )}
                             {/* 세미나를 걸러 보는 중이면 줄 순서의 근거(그 세미나 신청일)를 같이 적는다 */}
-                            {activeSeminar && (
+                            {activeSeminar ? (
                               <span className="block text-[10px] font-medium text-violet-700"
                                     title={`${activeSeminar.title} 신청일 (목록 정렬 기준)`}>
                                 🎓 {formatDate(leadRegisteredAt(activeSeminar, lead))} 신청
                               </span>
-                            )}
+                            ) : (() => {
+                              /* 이미 리드인 사람이 세미나에 또 신청한 것 — 유입일은 그대로라
+                                 이 표시가 없으면 '그날 신청한 사람이 목록에 없다' 로 보인다.
+                                 처음 들어올 때의 신청(유입일과 같은 날)은 새 소식이 아니라 뺀다. */
+                              const reg = latestSeminarRegistration(seminars, lead)
+                              if (!reg || reg.date <= shown) return null
+                              return (
+                                <span className="block text-[10px] font-medium text-violet-700"
+                                      title={`${reg.title} 에 다시 신청했습니다`}>
+                                  🎓 {formatDate(reg.date)} 재신청
+                                </span>
+                              )
+                            })()}
                           </>
                         )
                       })()}
