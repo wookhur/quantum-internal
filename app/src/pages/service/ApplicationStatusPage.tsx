@@ -11,8 +11,11 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import {
-  Search, ChevronRight, ChevronDown, PenTool, FileText, ExternalLink, AlertTriangle, Users,
+  Search, ChevronRight, ChevronDown, PenTool, FileText, ExternalLink, AlertTriangle, Users, Trophy,
 } from 'lucide-react'
+import {
+  buildAdmissionsReport, sumRounds, admitRate, ROUND_LABEL, type SchoolEntry,
+} from '@/lib/admissionsReport'
 import { useServiceStudents } from '@/hooks/useServiceStudents'
 import { useAllStudentApplications, type StudentApplication } from '@/hooks/useStudentApplications'
 import {
@@ -228,6 +231,13 @@ function ApplicationStatusTable({ onBack }: { onBack: () => void }) {
           hint="계약에 적힌 원서 수보다 적게 입력된 칸 수입니다"
         />
       </div>
+
+      {/* 입시 실적 — 학생이 아니라 학교 쪽에서 본 결과표 */}
+      <AdmissionsReportPanel
+        rows={visible}
+        narrowed={kindFilter !== 'all'}
+        onWiden={() => setKindFilter('all')}
+      />
 
       {noContractCount > 0 && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
@@ -454,6 +464,226 @@ function Num({ n, tone }: { n: number; tone?: string }) {
     <TableCell className={`text-center text-sm tabular-nums ${n === 0 ? 'text-muted-foreground/40' : tone || ''}`}>
       {n || '—'}
     </TableCell>
+  )
+}
+
+/** 결과 묶음 한 줄 — 「Early 합격 3개교   Cornell University 김채원, 안필립   …」 */
+function SchoolList({ label, tone, entries, hint }: {
+  label: string
+  tone: string
+  entries: SchoolEntry[]
+  hint?: string
+}) {
+  if (entries.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${tone}`} title={hint}>
+        {label} {entries.length}개교
+      </span>
+      {entries.map(e => (
+        <span
+          key={e.university}
+          className="inline-flex items-baseline gap-1 rounded-md border bg-white px-2 py-0.5 text-xs"
+        >
+          <b className="font-medium">{e.university}</b>
+          {e.count > 1 && <span className="tabular-nums text-muted-foreground">×{e.count}</span>}
+          <span className="text-muted-foreground">{e.students.join(', ')}</span>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/** 실적 표 숫자 한 칸 — 0 은 눈에 안 띄게 */
+function Cell({ n, tone = '' }: { n: number; tone?: string }) {
+  return (
+    <TableCell className={`py-1.5 text-center text-sm tabular-nums ${n === 0 ? 'text-muted-foreground/40' : tone}`}>
+      {n}
+    </TableCell>
+  )
+}
+
+/**
+ * 입시 실적 — 학생이 아니라 학교 쪽에서 본 결과표.
+ *
+ * 위의 표가 '학생별로 몇 개 썼고 몇 개 붙었나' 라면 이건 '어느 학교에 썼고 어디서
+ * 붙었나' 다. 얼리와 정시를 한 줄에 섞지 않는다 — 얼리는 원서 한 장으로 받은
+ * 결과고 정시는 여러 장 중 하나라, 섞으면 얼리를 얼마나 잘 썼는지가 안 보인다.
+ *
+ * 지금 걸러 보고 있는 범위의 실적이다. 기본 보기는 원서서비스 학생만이라, 컨설팅
+ * 학생까지 합친 전체 실적을 보려면 범위를 넓혀야 한다 — 그래서 좁혀진 상태면
+ * 바로 넓힐 수 있는 버튼을 같이 둔다.
+ */
+function AdmissionsReportPanel({ rows, narrowed, onWiden }: {
+  rows: Row[]
+  narrowed: boolean
+  onWiden: () => void
+}) {
+  const [open, setOpen] = useState(true)
+  const [showApplied, setShowApplied] = useState(false)
+
+  const report = useMemo(
+    () => buildAdmissionsReport(
+      rows.flatMap(r => r.apps.map(a => ({
+        university: a.university,
+        status: a.status,
+        appType: a.appType,
+        studentName: r.student.koreanName || r.student.name,
+      }))),
+    ),
+    [rows],
+  )
+
+  if (report.totalApps === 0) return null
+  const total = sumRounds(report.rounds)
+  const totalRate = admitRate(total)
+
+  return (
+    <Card className="py-0">
+      <CardContent className="space-y-3 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Trophy className="size-4 text-amber-600" />
+          <h2 className="text-sm font-semibold">입시 실적</h2>
+          <span className="text-[11px] text-muted-foreground">
+            낸 원서 {report.totalApps}장 · 학생 {report.studentsApplied}명 · 합격{' '}
+            <b className="text-emerald-700">{report.totalAdmits}개교</b> · 한 군데라도 붙은 학생{' '}
+            <b className="text-emerald-700">{report.studentsAdmitted}명</b>
+            {totalRate !== undefined && <> · 합격률 <b>{totalRate}%</b></>}
+          </span>
+          {narrowed && (
+            <button onClick={onWiden} className="text-[11px] text-sky-700 underline hover:text-sky-900">
+              컨설팅 학생까지 합쳐 보기
+            </button>
+          )}
+          <button
+            onClick={() => setOpen(o => !o)}
+            className="ml-auto text-[11px] text-muted-foreground underline hover:text-foreground"
+          >
+            {open ? '접기' : '펼치기'}
+          </button>
+        </div>
+
+        {open && (
+          <>
+            {/* 라운드별 — 지원유형으로 가른다 */}
+            {/* w-auto — 칸을 가로로 꽉 펴면 숫자가 제목에서 멀어져 한눈에 안 읽힌다 */}
+            <div className="overflow-x-auto">
+              <Table className="w-auto">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="h-8 min-w-[88px] text-xs">라운드</TableHead>
+                    <TableHead className="h-8 min-w-[64px] px-3 text-center text-xs">지원</TableHead>
+                    <TableHead className="h-8 min-w-[64px] px-3 text-center text-xs">합격</TableHead>
+                    <TableHead className="h-8 min-w-[64px] px-3 text-center text-xs">불합격</TableHead>
+                    <TableHead className="h-8 min-w-[64px] px-3 text-center text-xs">대기(WL)</TableHead>
+                    <TableHead className="h-8 min-w-[64px] px-3 text-center text-xs">Deferred</TableHead>
+                    <TableHead className="h-8 min-w-[64px] px-3 text-center text-xs">진행중</TableHead>
+                    <TableHead className="h-8 min-w-[64px] px-3 text-center text-xs">합격률</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {report.rounds.map(s => {
+                    const rate = admitRate(s)
+                    return (
+                      <TableRow key={s.round}>
+                        <TableCell className="py-1.5 text-sm font-medium">{ROUND_LABEL[s.round]}</TableCell>
+                        <Cell n={s.applied} />
+                        <Cell n={s.admitted} tone="font-semibold text-emerald-700" />
+                        <Cell n={s.rejected} tone="text-rose-700" />
+                        <Cell n={s.waitlisted} tone="text-amber-700" />
+                        <Cell n={s.deferred} tone="text-indigo-700" />
+                        <Cell n={s.pending} tone="text-muted-foreground" />
+                        <TableCell className="py-1.5 text-center text-sm tabular-nums">
+                          {rate === undefined
+                            ? <span className="text-muted-foreground/40">—</span>
+                            : <b>{rate}%</b>}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                  {report.rounds.length > 1 && (
+                    <TableRow className="bg-muted/40 font-medium">
+                      <TableCell className="py-1.5 text-sm">계</TableCell>
+                      <Cell n={total.applied} />
+                      <Cell n={total.admitted} tone="font-semibold text-emerald-700" />
+                      <Cell n={total.rejected} tone="text-rose-700" />
+                      <Cell n={total.waitlisted} tone="text-amber-700" />
+                      <Cell n={total.deferred} tone="text-indigo-700" />
+                      <Cell n={total.pending} tone="text-muted-foreground" />
+                      <TableCell className="py-1.5 text-center text-sm tabular-nums">
+                        {totalRate === undefined
+                          ? <span className="text-muted-foreground/40">—</span>
+                          : <b>{totalRate}%</b>}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            {/* 결과별 학교 리스트 */}
+            <div className="space-y-1.5">
+              <SchoolList
+                label="Early 합격"
+                tone="bg-emerald-100 text-emerald-800"
+                entries={report.admittedEarly}
+                hint="ED · ED2 · EA · REA 에서 합격한 학교"
+              />
+              <SchoolList
+                label="Regular 합격"
+                tone="bg-emerald-50 text-emerald-700"
+                entries={report.admittedRegular}
+                hint="RD · UC 에서 합격한 학교"
+              />
+              <SchoolList
+                label="Rolling · 기타 합격"
+                tone="bg-emerald-50 text-emerald-700"
+                entries={report.admittedOther}
+                hint="Rolling 이거나 지원유형을 아직 안 적은 원서"
+              />
+              <SchoolList
+                label="Deferred"
+                tone="bg-indigo-100 text-indigo-800"
+                entries={report.deferred}
+                hint="얼리에서 정시로 넘어간 학교 — 아직 결과가 아닙니다"
+              />
+              <SchoolList
+                label="대기(WL)"
+                tone="bg-amber-100 text-amber-800"
+                entries={report.waitlisted}
+              />
+              <SchoolList
+                label="불합격"
+                tone="bg-rose-100 text-rose-800"
+                entries={report.rejected}
+              />
+            </div>
+
+            {/* 지원한 학교 전체 — 길어서 접어 둔다 */}
+            <div>
+              <button
+                onClick={() => setShowApplied(v => !v)}
+                className="text-[11px] text-sky-700 underline hover:text-sky-900"
+              >
+                지원한 학교 {report.applied.length}개교 {showApplied ? '접기' : '모두 보기'}
+              </button>
+              {showApplied && (
+                <div className="mt-1.5">
+                  <SchoolList label="지원" tone="bg-slate-100 text-slate-700" entries={report.applied} />
+                </div>
+              )}
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              합격률은 <b>결과가 난 원서</b>(합격·불합격·대기) 중 합격 비율입니다 — Deferred 와 진행중은 분모에서
+              뺍니다. 「지원안함」 으로 적은 칸은 실적에 넣지 않습니다. 라운드는 <b>지원유형</b> 기준이라, 얼리에서
+              Deferred 된 뒤 정시에서 붙은 원서는 Early 합격으로 잡힙니다 — 그 구분까지 보시려면 결과 라운드를
+              따로 적는 칸이 있어야 합니다.
+            </p>
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
