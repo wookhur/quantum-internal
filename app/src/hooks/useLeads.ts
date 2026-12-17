@@ -217,9 +217,20 @@ export function useLeads(
         if (filters?.search) {
           const s = filters.search.trim()
           if (s) {
-            query = query.or(
-              `parent_name.ilike.%${s}%,student_name.ilike.%${s}%,name_aliases.ilike.%${s}%,phone.ilike.%${s}%,current_school.ilike.%${s}%`,
-            )
+            // 이메일로도 찾을 수 있어야 한다 — 세미나 신청서에서 이름 표기가 갈려도
+            // (「에스더 권」 / 「에스더권」 / 「Esther Kwon」) 이메일은 하나다.
+            // 전화는 하이픈·국가번호 표기가 제각각이라 숫자만 남긴 꼴로도 한 번 더 본다.
+            const digits = s.replace(/\D/g, '')
+            const parts = [
+              `parent_name.ilike.%${s}%`,
+              `student_name.ilike.%${s}%`,
+              `name_aliases.ilike.%${s}%`,
+              `email.ilike.%${s}%`,
+              `phone.ilike.%${s}%`,
+              `current_school.ilike.%${s}%`,
+            ]
+            if (digits.length >= 4) parts.push(`phone.ilike.%${digits}%`)
+            query = query.or(parts.join(','))
           }
         }
 

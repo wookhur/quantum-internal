@@ -66,6 +66,16 @@ export interface SeminarLite {
   sessionsByEmail: Map<string, string[]>
   /** name key → applied session labels. */
   sessionsByName: Map<string, string[]>
+  /**
+   * 신청한 날(YYYY-MM-DD) — 매칭 키별 가장 최근 신청.
+   *
+   * 리드는 처음 들어온 날(lead_date)로 줄 세운다. 이미 리드인 사람이 세미나에
+   * 다시 신청하면 그 날짜가 그대로라 목록 아래에 묻히고, '또 신청했다' 는 사실을
+   * 놓친다. 홈페이지 재문의를 끌어올리는 것과 같은 이유로 이 날짜가 필요하다.
+   */
+  regAtByPhone: Map<string, string>
+  regAtByEmail: Map<string, string>
+  regAtByName: Map<string, string>
 }
 
 /** Applied sub-webinar session labels for a lead within a seminar (phone→email→name). */
@@ -94,6 +104,52 @@ export function leadAttendedSeminar(
   const nameKey = normalizeName(lead.parentName) + '|' + normalizeName(lead.studentName)
   if (nameKey !== '|' && seminar.attendedNames.has(nameKey)) return true
   return false
+}
+
+/**
+ * 이 리드가 이 세미나에 신청했는가 — 참석 여부와 무관하다.
+ *
+ * 참석(leadAttendedSeminar)과 갈라 둔다. 신청해 놓고 안 온 사람이야말로 전화를
+ * 걸어야 하는 사람인데, 참석만 보면 그 사람이 아예 안 보인다.
+ */
+export function leadRegisteredForSeminar(
+  seminar: SeminarLite,
+  lead: { phone?: string; email?: string; parentName?: string; studentName?: string },
+): boolean {
+  const phone = normalizePhone(lead.phone)
+  if (isUsablePhone(phone) && seminar.phones.has(phone)) return true
+  const email = normalizeEmail(lead.email)
+  if (email && seminar.emails.has(email)) return true
+  const nameKey = normalizeName(lead.parentName) + '|' + normalizeName(lead.studentName)
+  if (nameKey !== '|' && seminar.names.has(nameKey)) return true
+  return false
+}
+
+/** 이 리드가 이 세미나에 신청한 날(YYYY-MM-DD). 신청 기록이 없으면 빈 문자열. */
+export function leadRegisteredAt(
+  seminar: SeminarLite,
+  lead: { phone?: string; email?: string; parentName?: string; studentName?: string },
+): string {
+  const phone = normalizePhone(lead.phone)
+  if (isUsablePhone(phone) && seminar.regAtByPhone.has(phone)) return seminar.regAtByPhone.get(phone)!
+  const email = normalizeEmail(lead.email)
+  if (email && seminar.regAtByEmail.has(email)) return seminar.regAtByEmail.get(email)!
+  const nameKey = normalizeName(lead.parentName) + '|' + normalizeName(lead.studentName)
+  if (nameKey !== '|' && seminar.regAtByName.has(nameKey)) return seminar.regAtByName.get(nameKey)!
+  return ''
+}
+
+/** 이 리드가 세미나에 마지막으로 신청한 날(YYYY-MM-DD). 없으면 빈 문자열. */
+export function latestSeminarRegistrationDate(
+  seminars: SeminarLite[],
+  lead: { phone?: string; email?: string; parentName?: string; studentName?: string },
+): string {
+  let latest = ''
+  for (const s of seminars) {
+    const at = leadRegisteredAt(s, lead)
+    if (at > latest) latest = at
+  }
+  return latest
 }
 
 /** Seminars a lead attended (for the lead-card attendance badge). */
@@ -129,11 +185,12 @@ export function useSeminarsWithRegistrations() {
         student_name: string | null
         session_labels: string[] | null
         attended: boolean | null
+        created_at: string | null
       }[] = []
       while (true) {
         const { data, error } = await supabase
           .from('seminar_registrations')
-          .select('seminar_id, phone, email, parent_name, student_name, session_labels, attended')
+          .select('seminar_id, phone, email, parent_name, student_name, session_labels, attended, created_at')
           .range(from, from + PAGE - 1)
         if (error) throw error
         const batch = (data || []) as typeof regs
@@ -157,6 +214,9 @@ export function useSeminarsWithRegistrations() {
         sessionsByPhone: Map<string, string[]>
         sessionsByEmail: Map<string, string[]>
         sessionsByName: Map<string, string[]>
+        regAtByPhone: Map<string, string>
+        regAtByEmail: Map<string, string>
+        regAtByName: Map<string, string>
       }
       const newAcc = (): Acc => ({
         phones: new Set(), emails: new Set(), names: new Set(),
@@ -164,7 +224,14 @@ export function useSeminarsWithRegistrations() {
         personKeys: new Set(), attendedPersonKeys: new Set(),
         sessionPersonKeys: new Map(),
         sessionsByPhone: new Map(), sessionsByEmail: new Map(), sessionsByName: new Map(),
+        regAtByPhone: new Map(), regAtByEmail: new Map(), regAtByName: new Map(),
       })
+      /** 같은 사람이 두 번 신청했으면 늦은 쪽을 남긴다 — 가장 최근 신청이 알고 싶은 것이다. */
+      const keepLatest = (m: Map<string, string>, key: string, at: string) => {
+        if (!at) return
+        const cur = m.get(key)
+        if (!cur || at > cur) m.set(key, at)
+      }
       const bySeminar = new Map<string, Acc>()
       for (const r of regs) {
         if (!bySeminar.has(r.seminar_id)) bySeminar.set(r.seminar_id, newAcc())
@@ -174,9 +241,10 @@ export function useSeminarsWithRegistrations() {
         const nameKey = normalizeName(r.parent_name) + '|' + normalizeName(r.student_name)
         const labels = Array.isArray(r.session_labels) ? r.session_labels.filter(Boolean) : []
         const attended = !!r.attended
-        if (isUsablePhone(phone)) { acc.phones.add(phone); if (attended) acc.attendedPhones.add(phone); if (labels.length) acc.sessionsByPhone.set(phone, labels) }
-        if (email) { acc.emails.add(email); if (attended) acc.attendedEmails.add(email); if (labels.length) acc.sessionsByEmail.set(email, labels) }
-        if (nameKey !== '|') { acc.names.add(nameKey); if (attended) acc.attendedNames.add(nameKey); if (labels.length) acc.sessionsByName.set(nameKey, labels) }
+        const regAt = (r.created_at || '').slice(0, 10)
+        if (isUsablePhone(phone)) { acc.phones.add(phone); if (attended) acc.attendedPhones.add(phone); if (labels.length) acc.sessionsByPhone.set(phone, labels); keepLatest(acc.regAtByPhone, phone, regAt) }
+        if (email) { acc.emails.add(email); if (attended) acc.attendedEmails.add(email); if (labels.length) acc.sessionsByEmail.set(email, labels); keepLatest(acc.regAtByEmail, email, regAt) }
+        if (nameKey !== '|') { acc.names.add(nameKey); if (attended) acc.attendedNames.add(nameKey); if (labels.length) acc.sessionsByName.set(nameKey, labels); keepLatest(acc.regAtByName, nameKey, regAt) }
         // Unique person: prefer email, then usable phone, then name
         const personKey = email || (isUsablePhone(phone) ? phone : '') || nameKey
         if (personKey && personKey !== '|') {
@@ -225,6 +293,9 @@ export function useSeminarsWithRegistrations() {
           sessionsByPhone: acc.sessionsByPhone,
           sessionsByEmail: acc.sessionsByEmail,
           sessionsByName: acc.sessionsByName,
+          regAtByPhone: acc.regAtByPhone,
+          regAtByEmail: acc.regAtByEmail,
+          regAtByName: acc.regAtByName,
         }
       })
     },

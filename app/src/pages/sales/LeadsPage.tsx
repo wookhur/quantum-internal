@@ -1,5 +1,8 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { homepageOriginBadge, reinquiryBadge, homepageTouch, latestInquiryDate } from '@/lib/homepageInquiry'
+import {
+  useSeminarsWithRegistrations, leadRegisteredForSeminar, latestSeminarRegistrationDate,
+} from '@/hooks/useSeminarPerformance'
 import { useT } from '@/i18n/LanguageContext'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useCanEdit } from '@/hooks/usePermissions'
@@ -225,6 +228,8 @@ function LeadsTableView() {
   const [residenceFilter, setResidenceFilter] = useState<string>('all')
   const [regionFilter, setRegionFilter] = useState<string>('all')
   const [gradeFilter, setGradeFilter] = useState<string>('all')
+  /** 세미나 신청자만 보기. 'all' = 안 거름. 값은 세미나 id. */
+  const [seminarFilter, setSeminarFilter] = useState<string>('all')
 
   // -- Pagination state
   const [page, setPage] = useState(1)
@@ -247,6 +252,7 @@ function LeadsTableView() {
     search: search || undefined,
   })
 
+  const { data: seminars = [] } = useSeminarsWithRegistrations()
   const { data: stats } = useLeadStats()
   const createLead = useCreateLead()
   const syncSheet = useSyncGoogleSheetLeads()
@@ -336,6 +342,7 @@ function LeadsTableView() {
     residenceFilter !== 'all',
     regionFilter !== 'all',
     gradeFilter !== 'all',
+    seminarFilter !== 'all',
     !!search,
   ].filter(Boolean).length
 
@@ -344,6 +351,17 @@ function LeadsTableView() {
   // 유입일과 재문의일 중 최신값으로 다시 정렬해 신규 리드와 같이 위로 올린다.
   // 홈페이지가 얼마나 일하고 있는지 보려면 '최초 유입이 홈페이지' 만으로는 부족하다.
   // 다른 경로로 들어온 뒤 홈페이지로 다시 문의한 리드까지 함께 묶어 봐야 한다.
+  // 세미나에 다시 신청한 것도 '또 연락 온 것' 이다 — 홈페이지 재문의와 같이 끌어올린다.
+  // 이미 리드인 사람이 세미나에 새로 신청하면 유입일이 그대로라 목록 아래에 묻혔다.
+  const touchDate = useCallback(
+    (l: Lead) => {
+      const inquiry = latestInquiryDate(l.leadDate, l.memo)
+      const reg = latestSeminarRegistrationDate(seminars, l)
+      return reg > inquiry ? reg : inquiry
+    },
+    [seminars],
+  )
+
   const sortedLeads = useMemo(() => {
     let filtered = residenceFilter === 'all'
       ? allLeads
@@ -356,10 +374,27 @@ function LeadsTableView() {
         return t.kinds.includes(homepageFilter)
       })
     }
-    return [...filtered].sort((a, b) =>
-      latestInquiryDate(b.leadDate, b.memo).localeCompare(latestInquiryDate(a.leadDate, a.memo)),
-    )
-  }, [allLeads, residenceFilter, homepageFilter])
+    if (seminarFilter !== 'all') {
+      const s = seminars.find((x) => x.id === seminarFilter)
+      filtered = s ? filtered.filter((l) => leadRegisteredForSeminar(s, l)) : []
+    }
+    return [...filtered].sort((a, b) => touchDate(b).localeCompare(touchDate(a)))
+  }, [allLeads, residenceFilter, homepageFilter, seminarFilter, seminars, touchDate])
+
+  /**
+   * 세미나별 '신청자 중 리드로 잡힌 수'.
+   *
+   * 세미나 관리의 신청자 수와 다를 수 있다 — 전화·이메일·이름 어느 것도 리드와
+   * 안 맞는 신청자는 여기 안 들어온다. 두 숫자가 벌어지면 리드로 안 넘어온
+   * 신청자가 있다는 뜻이라, 그걸 보라고 둘 다 보여 준다.
+   */
+  const seminarLeadCounts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const s of seminars) {
+      m.set(s.id, allLeads.reduce((n, l) => n + (leadRegisteredForSeminar(s, l) ? 1 : 0), 0))
+    }
+    return m
+  }, [seminars, allLeads])
 
   // 홈페이지 유입 건수 — 필터 버튼에 함께 보여 운영 상태를 바로 알 수 있게
   const homepageCounts = useMemo(() => {
@@ -406,6 +441,7 @@ function LeadsTableView() {
     setAssignedFilter('all')
     setRegionFilter('all')
     setGradeFilter('all')
+    setSeminarFilter('all')
     resetPage()
   }
 
@@ -602,6 +638,35 @@ function LeadsTableView() {
               <SelectItem value="qna">홈페이지 Q&amp;A · {homepageCounts.qna}건</SelectItem>
             </SelectContent>
           </Select>
+
+          {/* 세미나 신청자 필터 — 그 세미나에 신청한 사람 중 리드로 잡힌 사람만 */}
+          {seminars.length > 0 && (
+            <Select
+              value={seminarFilter}
+              onValueChange={(v) => { if (v) setSeminarFilter(v); resetPage() }}
+            >
+              <SelectTrigger className="w-[180px]" size="sm">
+                <span className="truncate">
+                  {seminarFilter === 'all'
+                    ? '전체 (세미나 무관)'
+                    : seminars.find((s) => s.id === seminarFilter)?.title || '세미나'}
+                </span>
+              </SelectTrigger>
+              <SelectContent className="max-w-[420px]">
+                <SelectItem value="all">전체 (세미나 무관)</SelectItem>
+                {seminars.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    <span className="truncate">
+                      {s.title}
+                      <span className="ml-1 text-muted-foreground">
+                        · 신청 {s.applicants} · 리드 {seminarLeadCounts.get(s.id) ?? 0}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
           {/* Residence country filter (국내/미국/기타국가) */}
           <Select
