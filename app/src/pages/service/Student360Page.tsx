@@ -17,7 +17,7 @@ import {
   CalendarDays, FileText, NotebookPen, Link2, Copy, Check, ExternalLink, Power,
   Sparkles, Loader2, ChevronDown, ChevronUp, Hourglass, AlertTriangle, Star, BookOpen,
   Lock, Unlock, MessageSquare, Send, Flag, PhoneCall, Compass, Users,
-  PenTool, BookText, FolderArchive, Languages, Download, Upload, ArrowRight,
+  PenTool, BookText, FolderArchive, Languages, Download, Upload, ArrowRight, Scissors,
 } from 'lucide-react'
 import { useSearchParams, useLocation, useNavigate, Link } from 'react-router-dom'
 import { useT, useLanguage } from '@/i18n/LanguageContext'
@@ -5985,6 +5985,27 @@ function FollowupChecklist({ studentId, diaryId, fallbackText, createdBy, catego
                 <span className={`flex-1 ${showToggle && f.done ? 'line-through text-muted-foreground' : ''}`}>
                   {f.text}
                 </span>
+                {/* 「① … ② …」 처럼 여러 건이 한 줄에 들어가 있는 기존 항목 —
+                    쪼개면 건별로 체크할 수 있다. 쪼갠 뒤 원래 항목은 지운다. */}
+                {canEdit && !f.done && splitFollowupText(f.text).length > 1 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="shrink-0 text-violet-700 hover:text-violet-900"
+                    title={`${splitFollowupText(f.text).length}건으로 나누기`}
+                    disabled={bulkCreate.isPending || del.isPending}
+                    onClick={() => bulkCreate.mutate(
+                      { studentId, diaryId, category, items: splitFollowupText(f.text), createdBy },
+                      {
+                        // 먼저 쪼갠 것을 넣고, 들어간 걸 확인한 뒤에 원본을 지운다
+                        onSuccess: () => del.mutate({ id: f.id, studentId }),
+                        onError: reportSaveError,
+                      },
+                    )}
+                  >
+                    <Scissors className="size-3.5" />
+                  </Button>
+                )}
                 {canEdit && (
                   <Button size="sm" variant="ghost" className="text-muted-foreground hover:text-primary" onClick={() => startEdit(f.id, f.text)}>
                     <Pencil className="size-3.5" />
