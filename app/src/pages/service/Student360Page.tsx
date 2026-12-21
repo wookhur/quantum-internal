@@ -5990,9 +5990,9 @@ function FollowupChecklist({ studentId, diaryId, fallbackText, createdBy, catego
                 {canEdit && !f.done && splitFollowupText(f.text).length > 1 && (
                   <Button
                     size="sm"
-                    variant="ghost"
-                    className="shrink-0 text-violet-700 hover:text-violet-900"
-                    title={`${splitFollowupText(f.text).length}건으로 나누기`}
+                    variant="outline"
+                    className="h-7 shrink-0 gap-1 border-violet-300 px-2 text-xs text-violet-700 hover:bg-violet-50 hover:text-violet-900"
+                    title="한 줄에 몰려 있는 약속을 건별 체크 항목으로 나눕니다"
                     disabled={bulkCreate.isPending || del.isPending}
                     onClick={() => bulkCreate.mutate(
                       { studentId, diaryId, category, items: splitFollowupText(f.text), createdBy },
@@ -6004,6 +6004,7 @@ function FollowupChecklist({ studentId, diaryId, fallbackText, createdBy, catego
                     )}
                   >
                     <Scissors className="size-3.5" />
+                    {splitFollowupText(f.text).length}건으로 나누기
                   </Button>
                 )}
                 {canEdit && (
