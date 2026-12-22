@@ -33,6 +33,7 @@ import { leadFillPlan, leadFillPatch } from '@/lib/leadToStudent'
 import { findLeadForContract, MATCH_REASON_LABEL, type LeadMatch } from '@/lib/leadMatchForContract'
 import { cleanParentName } from '@/lib/contractAutofill'
 import { ContractPersonFields } from '@/components/ContractPersonFields'
+import { LeadSuggestBox } from '@/components/LeadSuggestBox'
 import { legacyContractPhone } from '@/lib/contractPerson'
 
 function StatusConfig(t: (key: string) => string): Record<InstallmentStatus, { label: string; color: string }> {
@@ -268,6 +269,9 @@ export function ContractsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pdfDialogOpen, setPdfDialogOpen] = useState(false)
   const [form, setForm] = useState(INITIAL_CONTRACT_FORM)
+  // 리드 불러오기 — 가져온 리드 / 「닫기」 눌렀는지. 창을 열 때마다 초기화한다.
+  const [appliedLeadId, setAppliedLeadId] = useState<string | undefined>(undefined)
+  const [suggestDismissed, setSuggestDismissed] = useState(false)
   const [installmentRows, setInstallmentRows] = useState<InstallmentRow[]>(getDefaultInstallments(t).map(r => ({ ...r })))
   const [expandedContract, setExpandedContract] = useState<string | null>(null)
   const [fromLead, setFromLead] = useState(false)
@@ -296,6 +300,7 @@ export function ContractsPage() {
         salesRep: user?.id || '',
       })
       setFromLead(true)
+      setAppliedLeadId(leadId)
       setDialogOpen(true)
       // Clean URL params without navigation
       setSearchParams({}, { replace: true })
@@ -316,6 +321,15 @@ export function ContractsPage() {
   // 리드를 거치지 않고 바로 계약된 건의 유입경로. 대부분 소개라 그것을 기본값으로 둔다.
   const [leadSource, setLeadSource] = useState<string>(DIRECT_SOURCE_OPTIONS[0])
   const { data: allLeads = [] } = useLeads()
+  // 리드 찾기에 쓰는 값만 따로 — 금액·날짜를 고칠 때마다 다시 뒤지지 않게
+  const suggestTyped = useMemo(() => ({
+    studentName: form.studentName,
+    contractorName: form.contractorName,
+    parentPhone: form.parentPhone,
+    studentPhone: form.studentPhone,
+    parentEmail: form.parentEmail,
+    studentEmail: form.studentEmail,
+  }), [form.studentName, form.contractorName, form.parentPhone, form.studentPhone, form.parentEmail, form.studentEmail])
   // 거주국가는 계약서 주소지 → Student 360 주소 → 리드 순으로 읽는다.
   // 계약마다 목록을 훑으면 느려지므로 색인을 한 번만 만든다.
   const { data: allServiceStudents = [] } = useServiceStudents()
@@ -413,6 +427,8 @@ export function ContractsPage() {
           setForm(INITIAL_CONTRACT_FORM)
           setInstallmentRows(getDefaultInstallments(t).map(r => ({ ...r })))
           setFromLead(false)
+          setAppliedLeadId(undefined)
+          setSuggestDismissed(false)
 
           // 계약서는 계약관리에서 쓰고 리드 단계는 세일즈가 따로 옮긴다. 그래서 계약을
           // 써도 그 리드가 '상담 중'으로 남는 일이 생긴다. 같은 사람으로 보이는 리드를
@@ -826,7 +842,19 @@ export function ContractsPage() {
             </DialogContent>
           </Dialog>
 
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <Dialog
+            open={dialogOpen}
+            onOpenChange={open => {
+              setDialogOpen(open)
+              // 창을 닫으면 리드 연결도 함께 푼다 — 다음에 쓸 계약에 지난 리드가
+              // 따라붙으면 엉뚱한 리드가 계약 완료로 넘어간다.
+              if (!open) {
+                setAppliedLeadId(undefined)
+                setSuggestDismissed(false)
+                leadInfoRef.current = null
+              }
+            }}
+          >
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>{t('contracts.addContract')}</DialogTitle>
@@ -869,6 +897,24 @@ export function ContractsPage() {
                 <ContractPersonFields
                   value={form}
                   onChange={patch => setForm(f => ({ ...f, ...patch }))}
+                />
+                {/* 적고 있는 사람이 리드관리에 이미 있으면 알려 준다 — 이름·연락처를
+                    두 번 옮겨 적다 보면 표기가 갈려 같은 사람이 둘로 남는다. */}
+                <LeadSuggestBox
+                  typed={suggestTyped}
+                  leads={allLeads}
+                  current={form}
+                  appliedLeadId={appliedLeadId}
+                  dismissed={suggestDismissed}
+                  onDismiss={() => setSuggestDismissed(true)}
+                  onUndismiss={() => setSuggestDismissed(false)}
+                  onApply={(lead, patch) => {
+                    setForm(f => ({ ...f, ...patch }))
+                    // 이 계약을 그 리드에 바로 묶는다. 저장 뒤에 '이 리드가 맞나요' 를
+                    // 또 묻지 않게 되고, 리드 단계도 계약 완료로 넘어간다.
+                    leadInfoRef.current = { leadId: lead.id, phone: lead.phone || '' }
+                    setAppliedLeadId(lead.id)
+                  }}
                 />
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
