@@ -134,6 +134,9 @@ function SettingsBody() {
         <span className="text-xs text-muted-foreground">대표 · 부대표 · 재무이사만</span>
       </div>
 
+      {/* 연 관리비 표가 33명이라, 아래에 두면 끝까지 내려야 보인다 — 위에 둔다 */}
+      <PaymentPlansCard people={rows.map(r => r.name)} />
+
       <Card>
         <CardContent className="p-4 space-y-3">
           <div>
@@ -220,8 +223,6 @@ function SettingsBody() {
           </div>
         </CardContent>
       </Card>
-
-      <PaymentPlansCard people={rows.map(r => r.name)} />
     </div>
   )
 }
