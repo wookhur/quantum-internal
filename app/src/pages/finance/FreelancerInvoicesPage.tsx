@@ -33,6 +33,8 @@ import { useIncentivesByInstallment, rateLabel } from '@/hooks/useIncentives'
 import { useServiceIncentiveLines } from '@/hooks/useServiceIncentives'
 import { useAllClawbacks } from '@/hooks/useClawbacks'
 import { useAllEssayPlans, essayLineForMonth } from '@/hooks/useEssayPlans'
+import { usePartnerPaymentPlans, plansFor, planCoversMonth } from '@/hooks/usePartnerPaymentPlans'
+import { planLineForMonth } from '@/lib/paymentPlan'
 import { useIncentiveStatus, useSetIncentiveReceived, useSetIncentiveWaived, type IncentiveStatus } from '@/hooks/useIncentiveStatus'
 import { usePartnerInvoiceTypes, invoiceTypeOf, accountRegionOf, payeeOf } from '@/hooks/usePartnerInvoiceTypes'
 import { useProfiles, canAccessAccount, canManageInvoiceSettings } from '@/hooks/useProfiles'
@@ -1631,6 +1633,7 @@ function useBillablePayees(month: string, kind: string): BillablePayees {
   const isIncentive = kind === 'sales_incentive'
   const byConsultant = useConsultantBillable(month, CARRY_OVER_MONTHS)
   const { data: essayPlans = [] } = useAllEssayPlans()
+  const { data: paymentPlans = [] } = usePartnerPaymentPlans()
   const { data: editorMeetings = [] } = useAllEditorMeetings()
   const { data: students = [] } = useServiceStudents()
   const { data: mentors = [] } = useMentors()
@@ -1762,6 +1765,17 @@ function useBillablePayees(month: string, kind: string): BillablePayees {
         add(p.consultantName, { key: ln.key, originMonth: om, label: `${who} · 원서에세이 (${line.index}/${line.count}월차)${aged(om)}`, amount: line.amount }, ln.state)
       }
     }
+    // 기간 분할 지급 — 인보이스설정에 걸어 둔 '총액 ÷ 개월'. 학생과 묶이지 않는다.
+    for (const pp of paymentPlans) {
+      for (const om of carryMonths) {
+        const l = planLineForMonth(pp, om)
+        if (!l) continue
+        const ln = live('pplan', `${pp.id}`, om, pp.personName)
+        if (!ln) continue
+        const what = pp.note || '기간 분할 지급'
+        add(pp.personName, { key: ln.key, originMonth: om, label: `${what} (${l.index}/${l.count}월차)${aged(om)}`, amount: l.amount }, ln.state)
+      }
+    }
     // 에세이 에디터 (원서·에세이 플랜 학생 제외, 2회 짝 마감월 · 단가 발행 시 입력)
     const planStudentIds = new Set(essayPlans.map(p => p.studentId))
     const byEditorStudent = new Map<string, { editor: string; studentId: string; dates: string[] }>()
@@ -1775,6 +1789,9 @@ function useBillablePayees(month: string, kind: string): BillablePayees {
       const s = studentsById.get(studentId)
       const who = s ? studentLabel(s.name, s.koreanName) : '학생'
       for (const om of carryMonths) {
+        // 그 달이 기간 분할 지급으로 덮여 있으면 미팅 횟수 청구는 안 올린다 —
+        // 총액을 나눠 받기로 한 일을 미팅 수로 또 청구하게 된다.
+        if (planCoversMonth(paymentPlans, editor, om)) continue
         pairsClosingInMonth(dates, om).forEach((_, k) => {
           const ln = live('editor', `${studentId}#${k + 1}`, om, editor)
           if (!ln) return
@@ -1810,7 +1827,7 @@ function useBillablePayees(month: string, kind: string): BillablePayees {
       add(mt.koreanName || mt.englishName, { key: ln.key, originMonth: om, label: `${who} · ${majorTierLabel(mt.tier)} (${sess.sessionDate})${aged(om)}`, amount: majorTierAmount(mt.tier) }, ln.state)
     }
     return { live: out, dismissed }
-  }, [isIncentive, byConsultant, essayPlans, editorMeetings, students, mentors, assignments, sessions, profiles, linesByPerson, month, incentiveStatus, paidCoveredKeys, paidCoverage, invoiceTypeMap, annualFees, sessionsByConsultant])
+  }, [isIncentive, byConsultant, essayPlans, paymentPlans, editorMeetings, students, mentors, assignments, sessions, profiles, linesByPerson, month, incentiveStatus, paidCoveredKeys, paidCoverage, invoiceTypeMap, annualFees, sessionsByConsultant])
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────
@@ -1920,6 +1937,7 @@ export function FreelancerInvoicesPage(
   const linesByPerson = useIncentiveLinesByPerson()
   const { data: essayPlans = [] } = useAllEssayPlans()
   const { data: allEditorMeetings = [] } = useAllEditorMeetings()  // 에세이 에디터 미팅일지(전체)
+  const { data: myPaymentPlans = [] } = usePartnerPaymentPlans()   // 기간 분할 지급 약정(전체)
   const { data: allStudentsForEditor = [] } = useServiceStudents()
   // Mentor Support(학습코칭·전공별) 자동반영 소스
   const { data: allMentors = [] } = useMentors()
@@ -2149,6 +2167,8 @@ export function FreelancerInvoicesPage(
       const s = studentsById.get(sid)
       const who = s ? studentLabel(s.name, s.koreanName) : '학생'
       for (const om of carryMonths) {
+        // 기간 분할 지급으로 덮인 달은 미팅 횟수 청구를 안 올린다 — 이중청구가 된다
+        if (planCoversMonth(myPaymentPlans, effectiveName, om)) continue
         const pairs = pairsClosingInMonth(dates, om)
         pairs.forEach((pair, k) => {
           const key = lineKey('editor', `${sid}#${k + 1}`, om)
@@ -2168,6 +2188,30 @@ export function FreelancerInvoicesPage(
         })
       }
     })
+
+    // ── 기간 분할 지급 — 인보이스설정에 걸어 둔 '총액 ÷ 개월' ──
+    //   컨설턴트의 관리비와 달리 미팅 횟수와 무관하다. 맡은 양으로 총액이 먼저
+    //   정해지고 그걸 나눠 받는 사람(에세이 에디터·단기 프리랜서)의 몫이다.
+    const planLines: DItem[] = []
+    for (const pp of plansFor(myPaymentPlans, effectiveName)) {
+      for (const om of carryMonths) {
+        const l = planLineForMonth(pp, om)
+        if (!l) continue
+        const what = pp.note || '기간 분할 지급'
+        const key = lineKey('pplan', pp.id, om)
+        const state = lineState(key, om, what)
+        if (state === 'hide') continue
+        planLines.push({
+          id: key,
+          label: `${what} (${l.index}/${l.count}월차)`,
+          who: what,
+          amount: l.amount,
+          originMonth: om,
+          received: state === 'received',
+          currency: pp.currency,
+        })
+      }
+    }
 
     // ── Mentor Support: 학습코칭(월 300,000/학생) + 전공별(회당·등급 단가) ──
     const mentorNameKey = (m: { koreanName?: string; englishName?: string }) => consultantNameKey(m.koreanName || m.englishName || '')
@@ -2208,8 +2252,8 @@ export function FreelancerInvoicesPage(
       mentorLines.push({ id: key, label: `${who} · ${majorTierLabel(mt.tier)} (${sess.sessionDate})`, who, amount: majorTierAmount(mt.tier), originMonth: om, received: state === 'received', sourceDetail: sess.comment })
     }
 
-    return [...perSession, ...mgmt, ...essay, ...editorLines, ...mentorLines]
-  }, [typeMatchesBoard, isIncentive, isBusinessBoard, linesByPerson, myName, issueMonth, byConsultant, incentiveStatus, paidCoveredKeys, paidCoverage, payeeName, essayPlans, allEditorMeetings, allStudentsForEditor, effectiveName, allMentors, allMentorAssignments, allMentorSessions, annualFees, mySessions])
+    return [...perSession, ...mgmt, ...essay, ...planLines, ...editorLines, ...mentorLines]
+  }, [typeMatchesBoard, isIncentive, isBusinessBoard, linesByPerson, myName, issueMonth, byConsultant, incentiveStatus, paidCoveredKeys, paidCoverage, payeeName, essayPlans, allEditorMeetings, allStudentsForEditor, effectiveName, allMentors, allMentorAssignments, allMentorSessions, annualFees, mySessions, myPaymentPlans])
 
   /**
    * '합의로 지급 안 함' 으로 꺼 둔 줄은 청구 목록에서 뺀다.

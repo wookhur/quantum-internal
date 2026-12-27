@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
-import { Loader2, Search, Settings, Lock, Trash2, Undo2 } from 'lucide-react'
+import { Loader2, Search, Settings, Lock, Trash2, Undo2, CalendarRange } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useProfiles, canManageInvoiceSettings } from '@/hooks/useProfiles'
 import { useMentors } from '@/hooks/useMentors'
@@ -17,6 +17,11 @@ import {
   type PartnerInvoiceType, type PartnerAccountRegion,
 } from '@/hooks/usePartnerInvoiceTypes'
 import { canonicalConsultantName, consultantNameKey } from '@/lib/consultants'
+import {
+  usePartnerPaymentPlans, useCreatePaymentPlan, useUpdatePaymentPlan, useDeletePaymentPlan,
+  type PartnerPaymentPlan,
+} from '@/hooks/usePartnerPaymentPlans'
+import { planLineForMonth, planProblem } from '@/lib/paymentPlan'
 import type { FeeCurrency } from '@/lib/sessionFee'
 
 const money = (n: number, cur: FeeCurrency = 'KRW') =>
@@ -215,7 +220,288 @@ function SettingsBody() {
           </div>
         </CardContent>
       </Card>
+
+      <PaymentPlansCard people={rows.map(r => r.name)} />
     </div>
+  )
+}
+
+/**
+ * 기간 분할 지급 — 총액을 정해 두고 몇 달에 걸쳐 나눠 지급한다.
+ *
+ * 컨설턴트는 미팅 횟수로 값이 매겨지지만, 에세이 에디터와 단기 프리랜서는
+ * 맡은 양으로 총액이 먼저 정해지고 그걸 나눠 받는다. 미팅 리포트를 몇 번
+ * 올렸는지는 금액과 상관이 없다 — 그래서 설정을 따로 둔다.
+ */
+function PaymentPlansCard({ people }: { people: string[] }) {
+  const { user } = useAuth()
+  const { data: plans = [], isLoading } = usePartnerPaymentPlans()
+  const create = useCreatePaymentPlan()
+  const [q, setQ] = useState('')
+
+  const blank = {
+    personName: '', startMonth: '', endMonth: '',
+    amount: '', currency: 'KRW' as FeeCurrency, note: '',
+  }
+  const [draft, setDraft] = useState(blank)
+  const [err, setErr] = useState('')
+
+  const draftTerm = {
+    personName: draft.personName,
+    startMonth: draft.startMonth,
+    endMonth: draft.endMonth,
+    totalAmount: Number(draft.amount) || 0,
+    currency: draft.currency,
+  }
+  const problem = planProblem(draftTerm)
+  const draftPer = problem ? null : planLineForMonth(draftTerm, draft.startMonth)
+
+  const add = () => {
+    setErr('')
+    if (problem) { setErr(problem); return }
+    create.mutate(
+      {
+        personName: draft.personName.trim(),
+        startMonth: draft.startMonth,
+        endMonth: draft.endMonth,
+        totalAmount: Number(draft.amount) || 0,
+        currency: draft.currency,
+        note: draft.note,
+        createdBy: user?.id,
+      },
+      {
+        onSuccess: () => setDraft(blank),
+        onError: e => setErr(e instanceof Error ? e.message : '저장하지 못했습니다.'),
+      },
+    )
+  }
+
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    if (!needle) return plans
+    return plans.filter(p =>
+      p.personName.toLowerCase().includes(needle) || (p.note || '').toLowerCase().includes(needle))
+  }, [plans, q])
+
+  return (
+    <Card>
+      <CardContent className="space-y-3 p-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <CalendarRange className="size-4 text-muted-foreground" />
+            <h2 className="text-sm font-semibold">기간 분할 지급</h2>
+            <span className="text-[11px] text-muted-foreground">에세이 에디터 · 단기 프리랜서</span>
+          </div>
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            <b>몇 년 몇 월부터 몇 년 몇 월까지</b>와 <b>총금액</b>을 적어 두면, 그 기간의 매달
+            <b> 총금액 ÷ 개월수</b>가 인보이스 발행의 청구 목록에 한 줄씩 저절로 올라옵니다.
+            메모는 인보이스 항목명으로 그대로 들어갑니다 — <span className="text-foreground">「원서·에세이 5개교」</span>처럼 적으세요.
+          </p>
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            마지막 달이 잔액을 받습니다 — 나누어떨어지지 않아도 <b>다 더하면 총금액과 정확히 맞습니다</b>.
+          </p>
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            약정이 걸린 달에는 그 사람의 <b>에세이 에디터 미팅 청구가 뜨지 않습니다</b> — 같은 일을 두 번 청구하게 되기 때문입니다.
+            관리비(미팅 2회 = 1개월분)는 다른 일의 대가이므로 그대로 둡니다.
+          </p>
+        </div>
+
+        {/* 새 약정 */}
+        <div className="flex flex-wrap items-end gap-2 rounded-md border bg-muted/20 p-2.5">
+          <datalist id="payment-plan-people">
+            {people.map(n => <option key={n} value={n} />)}
+          </datalist>
+          <Field label="이름">
+            <Input
+              list="payment-plan-people" value={draft.personName}
+              onChange={e => setDraft(d => ({ ...d, personName: e.target.value }))}
+              placeholder="이름" className="h-8 w-40 text-sm"
+            />
+          </Field>
+          <Field label="시작 년월">
+            <Input
+              type="month" value={draft.startMonth}
+              onChange={e => setDraft(d => ({ ...d, startMonth: e.target.value }))}
+              className="h-8 w-36 text-sm"
+            />
+          </Field>
+          <Field label="종료 년월">
+            <Input
+              type="month" value={draft.endMonth}
+              onChange={e => setDraft(d => ({ ...d, endMonth: e.target.value }))}
+              className="h-8 w-36 text-sm"
+            />
+          </Field>
+          <Field label="총금액">
+            <div className="flex items-center gap-1">
+              <CurrencyToggle value={draft.currency} onChange={c => setDraft(d => ({ ...d, currency: c }))} />
+              <Input
+                type="number" step={draft.currency === 'USD' ? '0.01' : '1'}
+                value={draft.amount}
+                onChange={e => setDraft(d => ({ ...d, amount: e.target.value }))}
+                placeholder="0" className="h-8 w-32 text-sm"
+              />
+            </div>
+          </Field>
+          <Field label="메모 (인보이스 항목명)">
+            <Input
+              value={draft.note}
+              onChange={e => setDraft(d => ({ ...d, note: e.target.value }))}
+              placeholder="원서·에세이 5개교" className="h-8 w-56 text-sm"
+            />
+          </Field>
+          <Button size="sm" className="h-8" disabled={create.isPending || !!problem} onClick={add}>
+            {create.isPending ? <Loader2 className="size-3.5 animate-spin" /> : '추가'}
+          </Button>
+          {draftPer && (
+            <span className="pb-1 text-[11px] text-muted-foreground">
+              월 <b className="text-blue-600">{money(draftPer.amount, draft.currency)}</b> × {draftPer.count}개월
+            </span>
+          )}
+        </div>
+        {err && <p className="text-[11px] text-red-600">{err}</p>}
+
+        <div className="relative">
+          <Search className="absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={q} onChange={e => setQ(e.target.value)}
+            placeholder="이름 · 메모 검색" className="h-8 w-56 pl-7 text-sm"
+          />
+        </div>
+
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-40">이름</TableHead>
+                <TableHead className="w-60">기간</TableHead>
+                <TableHead className="w-44">총금액</TableHead>
+                <TableHead className="w-36">월 지급액</TableHead>
+                <TableHead>메모 (인보이스 항목명)</TableHead>
+                <TableHead className="w-28" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? (
+                <TableRow><TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                  <Loader2 className="mx-auto size-4 animate-spin" />
+                </TableCell></TableRow>
+              ) : shown.length === 0 ? (
+                <TableRow><TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                  {plans.length ? '해당하는 약정이 없습니다.' : '아직 걸어 둔 약정이 없습니다.'}
+                </TableCell></TableRow>
+              ) : shown.map(p => <PlanRow key={p.id} plan={p} />)}
+            </TableBody>
+          </Table>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      {children}
+    </div>
+  )
+}
+
+function CurrencyToggle({ value, onChange }: { value: FeeCurrency; onChange: (c: FeeCurrency) => void }) {
+  return (
+    <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md border bg-muted/30 p-0.5">
+      {(['KRW', 'USD'] as const).map(c => (
+        <button
+          key={c} type="button" onClick={() => onChange(c)}
+          title={c === 'USD' ? '달러로 정합니다' : '원화로 정합니다'}
+          className={`rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+            value === c ? 'bg-slate-700 text-white' : 'text-muted-foreground hover:bg-white'
+          }`}
+        >{c === 'USD' ? '$' : '₩'}</button>
+      ))}
+    </div>
+  )
+}
+
+function PlanRow({ plan }: { plan: PartnerPaymentPlan }) {
+  const update = useUpdatePaymentPlan()
+  const del = useDeletePaymentPlan()
+  const [name, setName] = useState(plan.personName)
+  const [start, setStart] = useState(plan.startMonth)
+  const [end, setEnd] = useState(plan.endMonth)
+  const [amount, setAmount] = useState(String(plan.totalAmount || ''))
+  const [currency, setCurrency] = useState<FeeCurrency>(plan.currency)
+  const [note, setNote] = useState(plan.note || '')
+  const [err, setErr] = useState('')
+
+  const term = { personName: name, startMonth: start, endMonth: end, totalAmount: Number(amount) || 0, currency }
+  const problem = planProblem(term)
+  const first = problem ? null : planLineForMonth(term, start)
+  const dirty = name !== plan.personName || start !== plan.startMonth || end !== plan.endMonth
+    || amount !== String(plan.totalAmount || '') || currency !== plan.currency || note !== (plan.note || '')
+  const busy = update.isPending || del.isPending
+
+  const save = () => {
+    setErr('')
+    if (problem) { setErr(problem); return }
+    update.mutate(
+      { id: plan.id, personName: name.trim(), startMonth: start, endMonth: end, totalAmount: Number(amount) || 0, currency, note },
+      { onError: e => setErr(e instanceof Error ? e.message : '저장하지 못했습니다.') },
+    )
+  }
+
+  const remove = () => {
+    if (!confirm(`${plan.personName}님의 ${plan.startMonth} ~ ${plan.endMonth} 약정을 지울까요?\n아직 안 나간 달의 청구 줄이 사라집니다.`)) return
+    setErr('')
+    del.mutate(plan.id, { onError: e => setErr(e instanceof Error ? e.message : '지우지 못했습니다.') })
+  }
+
+  return (
+    <TableRow>
+      <TableCell>
+        <Input list="payment-plan-people" value={name} onChange={e => setName(e.target.value)} className="h-8 w-36 text-sm" />
+        {err && <p className="mt-1 text-[11px] text-red-600">{err}</p>}
+      </TableCell>
+      <TableCell>
+        <div className="flex items-center gap-1">
+          <Input type="month" value={start} onChange={e => setStart(e.target.value)} className="h-8 w-32 text-sm" />
+          <span className="text-xs text-muted-foreground">~</span>
+          <Input type="month" value={end} onChange={e => setEnd(e.target.value)} className="h-8 w-32 text-sm" />
+        </div>
+      </TableCell>
+      <TableCell>
+        <div className="flex items-center gap-1">
+          <CurrencyToggle value={currency} onChange={setCurrency} />
+          <Input
+            type="number" step={currency === 'USD' ? '0.01' : '1'}
+            value={amount} onChange={e => setAmount(e.target.value)} className="h-8 w-28 text-sm"
+          />
+        </div>
+      </TableCell>
+      <TableCell className="text-sm tabular-nums">
+        {first
+          ? <span><b className="text-blue-600">{money(first.amount, currency)}</b>
+              <span className="ml-1 text-[11px] text-muted-foreground">× {first.count}개월</span></span>
+          : <span className="text-muted-foreground">—</span>}
+      </TableCell>
+      <TableCell>
+        <Input value={note} onChange={e => setNote(e.target.value)} placeholder="원서·에세이 5개교" className="h-8 w-full min-w-[180px] text-sm" />
+      </TableCell>
+      <TableCell className="text-right">
+        <div className="flex items-center justify-end gap-1">
+          <Button size="sm" variant="outline" className="h-8" disabled={busy || !dirty} onClick={save}>
+            {update.isPending ? <Loader2 className="size-3.5 animate-spin" /> : '저장'}
+          </Button>
+          <button
+            type="button" disabled={busy} onClick={remove}
+            className="text-gray-300 hover:text-red-500" title="약정 지우기"
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        </div>
+      </TableCell>
+    </TableRow>
   )
 }
 
