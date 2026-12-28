@@ -13,6 +13,9 @@ import { ContractPersonFields } from '@/components/ContractPersonFields'
 import { legacyContractPhone, type ContractPersonValues } from '@/lib/contractPerson'
 import { useCreateContractFull } from '@/hooks/useContracts'
 import { useCreateInstallments } from '@/hooks/useInstallments'
+import { useProfiles } from '@/hooks/useProfiles'
+import { IncentivePersonSelect } from '@/pages/consulting/ContractDetailPage'
+import { useIncentiveRecipients, useCreateIncentiveRecipient, useCreateIncentive, INCENTIVE_TYPES } from '@/hooks/useIncentives'
 import { formatCurrency } from '@/types'
 
 type Step = 'upload' | 'extracting' | 'review' | 'saving' | 'done' | 'error'
@@ -53,9 +56,17 @@ export function ContractPdfUploadDialog({ open, onOpenChange }: Props) {
     { label: '중도금', amount: '', dueDate: '' },
     { label: '잔금', amount: '', dueDate: '' },
   ])
+  // 세일즈·서비스 담당 — 계약서 PDF 에는 안 적혀 있다. 사람이 골라야 인센티브가 잡힌다.
+  const [salesRep, setSalesRep] = useState('')
+  const [salesRepName, setSalesRepName] = useState('')
+  const [serviceRep, setServiceRep] = useState('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const createContract = useCreateContractFull()
   const createInstallments = useCreateInstallments()
+  const { data: profiles = [] } = useProfiles()
+  const { data: incentiveRecipients = [] } = useIncentiveRecipients()
+  const createRecipient = useCreateIncentiveRecipient()
+  const createIncentive = useCreateIncentive()
 
   const reset = useCallback(() => {
     setStep('upload')
@@ -76,6 +87,10 @@ export function ContractPdfUploadDialog({ open, onOpenChange }: Props) {
       { label: '중도금', amount: '', dueDate: '' },
       { label: '잔금', amount: '', dueDate: '' },
     ])
+    // 담당도 비운다 — 안 비우면 다음 계약서에 앞 사람이 그대로 따라붙는다
+    setSalesRep('')
+    setSalesRepName('')
+    setServiceRep('')
   }, [])
 
   const handleClose = useCallback((isOpen: boolean) => {
@@ -181,6 +196,9 @@ export function ContractPdfUploadDialog({ open, onOpenChange }: Props) {
       currency: form.currency || undefined,
       paymentAccount: form.paymentAccount || undefined,
       notes: form.notes || undefined,
+      // 고른 사람이 없으면 비워 둔다 — 빈 문자열을 넣으면 '이름 없는 담당' 이 생긴다
+      salesRep: salesRep || salesRepName.trim() || undefined,
+      serviceRep: serviceRep || undefined,
     }, {
       onSuccess: (data) => {
         // Create installments if any have amount
@@ -196,6 +214,17 @@ export function ContractPdfUploadDialog({ open, onOpenChange }: Props) {
         if (data?.id && validItems.length > 0) {
           createInstallments.mutate({ contractId: data.id as string, items: validItems })
         }
+        // 세일즈 담당자를 인센티브에 자동 연동 (기본 콜드콜 4% — 계약 상세에서 수정).
+        // 계약 추가 창과 같은 규칙이다. 들어오는 길이 달라 값이 달라지면 안 된다.
+        if (data?.id && (salesRep || salesRepName.trim())) {
+          createIncentive.mutate({
+            contract_id: data.id as string,
+            profile_id: salesRep || null,
+            custom_name: salesRep ? null : (salesRepName.trim() || null),
+            incentive_type: 'cold_call',
+            percentage: INCENTIVE_TYPES.cold_call.defaultPct,
+          })
+        }
         setStep('done')
         setTimeout(() => handleClose(false), 1500)
       },
@@ -204,7 +233,8 @@ export function ContractPdfUploadDialog({ open, onOpenChange }: Props) {
         setStep('error')
       },
     })
-  }, [form, installmentRows, createContract, createInstallments, handleClose])
+  }, [form, installmentRows, createContract, createInstallments, handleClose,
+      salesRep, salesRepName, serviceRep, createIncentive, t])
 
   const updateField = <K extends keyof ExtractedContractData>(
     key: K,
@@ -387,6 +417,40 @@ export function ContractPdfUploadDialog({ open, onOpenChange }: Props) {
                   <SelectContent>
                     <SelectItem value="KR">{t('contractPdf.accountKR')}</SelectItem>
                     <SelectItem value="US">{t('contractPdf.accountUS')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* 세일즈·서비스 담당 — 계약서 PDF 에는 안 적혀 있어 사람이 고를 수밖에 없다.
+                여기서 안 고르면 그 계약의 인센티브가 통째로 비어 나중에 찾아다녀야 한다. */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs">{t('leadDetail.salesRep')}</Label>
+                <IncentivePersonSelect
+                  profiles={profiles}
+                  recipients={incentiveRecipients}
+                  value={salesRep}
+                  customName={salesRepName}
+                  onChange={(profileId, customName) => { setSalesRep(profileId); setSalesRepName(customName) }}
+                  onAddRecipient={(name) => createRecipient.mutate(name)}
+                  placeholder={t('common.select')}
+                  addNewLabel={t('incentive.addNewPerson')}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  고르면 콜드콜 {INCENTIVE_TYPES.cold_call.defaultPct}% 인센티브가 함께 잡힙니다 — 계약 상세에서 고칠 수 있습니다
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">{t('leadDetail.serviceRep')}</Label>
+                <Select value={serviceRep} onValueChange={v => setServiceRep(v || '')}>
+                  <SelectTrigger>
+                    <span>{profiles.find(p => p.id === serviceRep)?.name || t('common.select')}</span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {profiles.map(p => (
+                      <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
