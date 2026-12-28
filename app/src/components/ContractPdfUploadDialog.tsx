@@ -196,8 +196,9 @@ export function ContractPdfUploadDialog({ open, onOpenChange }: Props) {
       currency: form.currency || undefined,
       paymentAccount: form.paymentAccount || undefined,
       notes: form.notes || undefined,
-      // 고른 사람이 없으면 비워 둔다 — 빈 문자열을 넣으면 '이름 없는 담당' 이 생긴다
-      salesRep: salesRep || salesRepName.trim() || undefined,
+      // sales_rep 은 uuid 칸이라 계정이 있는 사람만 들어간다. 명단에 없는 사람을
+      // 이름으로 넣으면 저장 자체가 깨진다 — 그 이름은 아래 인센티브의 custom_name 으로 간다.
+      salesRep: salesRep || undefined,
       serviceRep: serviceRep || undefined,
     }, {
       onSuccess: (data) => {
