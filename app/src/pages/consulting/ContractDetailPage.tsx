@@ -2700,6 +2700,7 @@ function ContractEditDialog({
     serviceEndDate: string
     applicationCount: number
     additionalServices: string
+    salesRep: string
     address: string
     residenceCountry: string
     isVerbal: boolean
@@ -2717,6 +2718,7 @@ function ContractEditDialog({
   isPending: boolean
 }) {
   const t = useT()
+  const { data: editProfiles = [] } = useProfiles()
   const buildForm = useCallback(() => ({
     contractorName: contract.contractorName || '',
     studentName: contract.studentName || '',
@@ -2728,6 +2730,7 @@ function ContractEditDialog({
     serviceEndDate: contract.serviceEndDate || '',
     applicationCount: contract.applicationCount ? String(contract.applicationCount) : '',
     additionalServices: contract.additionalServices || '',
+    salesRep: contract.salesRep || '',
     address: contract.address || '',
     residenceCountry: contract.residenceCountry || '',
     isVerbal: contract.isVerbal === true,
@@ -2765,6 +2768,7 @@ function ContractEditDialog({
       serviceEndDate: form.serviceEndDate,
       applicationCount: Number(form.applicationCount) || 0,
       additionalServices: form.additionalServices,
+      salesRep: form.salesRep,
       address: form.address,
       residenceCountry: normalizeCountryInput(form.residenceCountry),
       isVerbal: form.isVerbal,
@@ -2820,6 +2824,27 @@ function ContractEditDialog({
           <div className="space-y-1">
             <Label className="text-xs">{t('contracts.applicationCount')}</Label>
             <Input type="number" value={form.applicationCount} onChange={e => set('applicationCount', e.target.value)} placeholder={t('contractDetail.applicationCountPlaceholder')} />
+          </div>
+          {/* 세일즈 담당 — 계약서에는 안 적혀 있어 사람이 골라야 한다.
+              계정이 있는 직원만 담는 칸이다(uuid). */}
+          <div className="space-y-1">
+            <Label className="text-xs">세일즈 담당</Label>
+            <Select
+              value={form.salesRep || NO_REP}
+              onValueChange={v => set('salesRep', !v || v === NO_REP ? '' : v)}
+            >
+              <SelectTrigger>
+                <span className={form.salesRep ? '' : 'text-muted-foreground'}>
+                  {editProfiles.find(p => p.id === form.salesRep)?.name || '선택'}
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_REP}>— 없음 —</SelectItem>
+                {editProfiles.map(p => (
+                  <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1 col-span-2">
             <Label className="text-xs">{t('contracts.additionalServices')}</Label>
