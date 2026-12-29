@@ -33,6 +33,7 @@ import { useIncentivesByInstallment, rateLabel } from '@/hooks/useIncentives'
 import { useServiceIncentiveLines } from '@/hooks/useServiceIncentives'
 import { useAllClawbacks } from '@/hooks/useClawbacks'
 import { useAllEssayPlans, essayLineForMonth } from '@/hooks/useEssayPlans'
+import { isApplicationOnly } from '@/lib/serviceType'
 import { usePartnerPaymentPlans, plansFor, planCoversMonth } from '@/hooks/usePartnerPaymentPlans'
 import { planLineForMonth } from '@/lib/paymentPlan'
 import { useIncentiveStatus, useSetIncentiveReceived, useSetIncentiveWaived, type IncentiveStatus } from '@/hooks/useIncentiveStatus'
@@ -1466,7 +1467,9 @@ function useConsultantSessions(month: string): Map<string, SessionLike[]> {
       // 담당 컨설턴트 칸이 비었다고 건너뛰면 안 된다 — 미팅을 진행한 사람은 따로
       // 적혀 있고, 그 사람은 일을 했다. 종전에는 담당이 빈 학생의 미팅이 통째로
       // 사라져 아무에게도 관리비가 잡히지 않았다(John Kim 이 맡던 학생들).
-      if (!s || !isActiveStudent(s.status) || isOnPause(s, today)) continue
+      // 원서서비스만 받는 학생은 정기 미팅·관리비가 없는 쪽이다. 원서는 써 준
+      // 갯수로 건당 지급되므로, 미팅리포트를 올렸다고 관리비까지 나가면 중복이다.
+      if (!s || !isActiveStudent(s.status) || isOnPause(s, today) || isApplicationOnly(s)) continue
       // 그 미팅을 누가 진행했는지는 미팅 기록에 이미 적혀 있다. 학생 단위 변경
       // 이력은 사람이 손으로 관리하는 두 번째 장부라 어긋나기 쉽고(이력의 끝이 옛
       // 담당자에 머물면 그 뒤 미팅이 통째로 그 사람 앞으로 간다), 어긋나도 조용하다.
@@ -1524,7 +1527,8 @@ function useConsultantBillable(month: string, lookbackMonths: number = 1) {
     const byConsultant = new Map<string, { name: string; students: BillableStudent[] }>()
     const today = todayKST()   // 복귀예정일이 지난 휴면 학생은 다시 관리비 청구 대상
     // 담당 컨설턴트 칸이 비어도 센다 — 주인은 아래에서 그 미팅의 진행자로 정한다
-    students.filter(s => isActiveStudent(s.status) && !isOnPause(s, today)).forEach(s => {
+    // 원서서비스 학생은 관리비 대상이 아니다 — 위 useConsultantSessions 와 같은 이유다.
+    students.filter(s => isActiveStudent(s.status) && !isOnPause(s, today) && !isApplicationOnly(s)).forEach(s => {
       const pairs = pairsByStudent.get(s.id) || []
       if (pairs.length === 0) return      // 이번 달 청구분 없음
       // 관리비는 '지금 담당자'가 아니라 '그 미팅을 맡고 있던 사람' 몫이다.
