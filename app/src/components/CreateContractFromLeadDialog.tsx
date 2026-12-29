@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Loader2, Plus, Trash2, AlertTriangle } from 'lucide-react'
 import { useCreateContractFull } from '@/hooks/useContracts'
+import { useCreateIncentive, INCENTIVE_TYPES } from '@/hooks/useIncentives'
 import { useCreateInstallments } from '@/hooks/useInstallments'
 import { useProfiles } from '@/hooks/useProfiles'
 import { useAuth } from '@/contexts/AuthContext'
@@ -48,6 +49,7 @@ export function CreateContractFromLeadDialog({ open, onOpenChange, lead }: Props
   const { user } = useAuth()
   const { data: profiles = [] } = useProfiles()
   const createContract = useCreateContractFull()
+  const createIncentive = useCreateIncentive()
   const createInstallments = useCreateInstallments()
 
   const [form, setForm] = useState({
@@ -139,6 +141,17 @@ export function CreateContractFromLeadDialog({ open, onOpenChange, lead }: Props
         if (data?.id && validItems.length > 0) {
           createInstallments.mutate({ contractId: data.id as string, items: validItems })
         }
+        // 세일즈 담당자를 인센티브에 자동 연동 (기본 콜드콜 4% — 계약 상세에서 수정).
+        // 계약 추가 창·PDF 창과 같은 규칙이다. 이 창만 빠져 있어서, 여기로 만든
+        // 계약은 담당자 이름만 적히고 커미션은 안 잡혔다.
+        if (data?.id && form.salesRep) {
+          createIncentive.mutate({
+            contract_id: data.id as string,
+            profile_id: form.salesRep,
+            incentive_type: 'cold_call',
+            percentage: INCENTIVE_TYPES.cold_call.defaultPct,
+          })
+        }
 
         onOpenChange(false)
         // Navigate to the new contract detail
@@ -147,7 +160,7 @@ export function CreateContractFromLeadDialog({ open, onOpenChange, lead }: Props
         }
       },
     })
-  }, [form, installmentRows, lead, createContract, createInstallments, navigate, onOpenChange])
+  }, [form, installmentRows, lead, createContract, createInstallments, createIncentive, navigate, onOpenChange])
 
   const isRequiredMissing = !form.contractorName || !form.studentName || !form.schoolName || !form.contractDate || !form.expiryDate
 

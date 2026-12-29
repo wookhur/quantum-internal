@@ -224,6 +224,8 @@ const NO_REP = '__none__'
 function ContractInfoCard({ contract, canEdit }: { contract: Contract; canEdit: boolean }) {
   const update = useUpdateContract()
   const { data: profiles = [] } = useProfiles()
+  const { data: incentives = [] } = useContractIncentives(contract.id)
+  const createIncentive = useCreateIncentive()
   const [contractType, setContractType] = useState(contract.contractType || '')
   const [appCount, setAppCount] = useState(contract.applicationCount ? String(contract.applicationCount) : '')
   const pdfInputRef = useRef<HTMLInputElement>(null)
@@ -298,9 +300,42 @@ function ContractInfoCard({ contract, canEdit }: { contract: Contract; canEdit: 
               ))}
             </SelectContent>
           </Select>
-          <p className="text-[11px] text-muted-foreground">
-            커미션은 아래 <b>인센티브</b> 칸에서 따로 잡습니다 — 여기만 고르면 기록만 남습니다
-          </p>
+          {/* 이름만 적어 두면 돈은 한 푼도 안 나간다. 지급은 인센티브 기록에서만
+              나오기 때문이다. 그래서 인센티브가 하나도 없을 때만 만들 거리를
+              내어 준다. 조용히 만들지 않는 건, 지난 계약의 지급 내역이 모르는
+              사이에 생기면 안 되기 때문이다 — 누른 것만 생긴다. */}
+          {canEdit && contract.salesRep && incentives.length === 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 w-full gap-1 border-amber-300 text-xs text-amber-800 hover:bg-amber-50 hover:text-amber-900"
+              disabled={createIncentive.isPending}
+              onClick={() => {
+                const who = profiles.find(p => p.id === contract.salesRep)?.name || '이 사람'
+                if (!window.confirm(
+                  `${who} 님 앞으로 콜드콜 ${INCENTIVE_TYPES.cold_call.defaultPct}% 인센티브를 만듭니다.\n\n`
+                  + '수금된 금액에 대해 실제로 지급됩니다. 요율은 아래 인센티브 칸에서 고칠 수 있습니다.',
+                )) return
+                createIncentive.mutate({
+                  contract_id: contract.id,
+                  profile_id: contract.salesRep,
+                  incentive_type: 'cold_call',
+                  percentage: INCENTIVE_TYPES.cold_call.defaultPct,
+                })
+              }}
+            >
+              {createIncentive.isPending
+                ? <Loader2 className="size-3.5 animate-spin" />
+                : <Plus className="size-3.5" />}
+              콜드콜 {INCENTIVE_TYPES.cold_call.defaultPct}% 인센티브도 만들기
+            </Button>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">
+              {incentives.length > 0
+                ? `인센티브 ${incentives.length}건이 잡혀 있습니다 — 지급은 아래 인센티브 칸을 따릅니다`
+                : '커미션은 아래 인센티브 칸에서 따로 잡습니다 — 여기만 고르면 기록만 남습니다'}
+            </p>
+          )}
         </div>
         <div className="space-y-1">
           <Label className="text-xs">
@@ -2719,6 +2754,10 @@ function ContractEditDialog({
 }) {
   const t = useT()
   const { data: editProfiles = [] } = useProfiles()
+  // 이미 잡혀 있는 인센티브 — 있으면 이 창에서는 손대지 않는다. 여기서 또
+  // 만들면 같은 건이 두 번 지급된다.
+  const { data: editIncentives = [] } = useContractIncentives(contract.id)
+  const createIncentive = useCreateIncentive()
   const buildForm = useCallback(() => ({
     contractorName: contract.contractorName || '',
     studentName: contract.studentName || '',
@@ -2731,6 +2770,7 @@ function ContractEditDialog({
     applicationCount: contract.applicationCount ? String(contract.applicationCount) : '',
     additionalServices: contract.additionalServices || '',
     salesRep: contract.salesRep || '',
+    salesPct: '',
     address: contract.address || '',
     residenceCountry: contract.residenceCountry || '',
     isVerbal: contract.isVerbal === true,
@@ -2757,6 +2797,17 @@ function ContractEditDialog({
   const set = (k: keyof typeof form, v: string) => setForm(f => ({ ...f, [k]: v }))
 
   const submit = () => {
+    // 세일즈 담당 + 요율을 적었고, 아직 인센티브가 하나도 없을 때만 만든다.
+    // 이미 있으면 칸이 잠겨 있어 여기까지 오지 않는다 — 이중 지급 방지.
+    const pct = Number(form.salesPct)
+    if (editIncentives.length === 0 && form.salesRep && pct > 0) {
+      createIncentive.mutate({
+        contract_id: contract.id,
+        profile_id: form.salesRep,
+        incentive_type: 'cold_call',
+        percentage: pct,
+      })
+    }
     onSave({
       contractorName: form.contractorName,
       studentName: form.studentName,
@@ -2845,6 +2896,33 @@ function ContractEditDialog({
                 ))}
               </SelectContent>
             </Select>
+          </div>
+          {/* 인센티브 요율 — 적어 두면 저장할 때 그 사람 앞으로 인센티브가 잡혀,
+              인센티브 설정 칸에 그대로 뜬다. 이미 잡힌 게 있으면 칸을 잠근다:
+              여기서 또 만들면 같은 건이 두 번 지급된다. */}
+          <div className="space-y-1">
+            <Label className="text-xs">
+              인센티브 요율
+              <span className="ml-1 font-normal text-muted-foreground">(%)</span>
+            </Label>
+            <Input
+              type="number"
+              min={0}
+              step="0.5"
+              value={form.salesPct}
+              onChange={e => set('salesPct', e.target.value)}
+              disabled={editIncentives.length > 0 || !form.salesRep}
+              placeholder={
+                editIncentives.length > 0 ? '이미 잡혀 있음'
+                  : !form.salesRep ? '담당자를 먼저 고르세요'
+                  : `예: ${INCENTIVE_TYPES.cold_call.defaultPct} (비우면 안 만듦)`
+              }
+            />
+            <p className="text-[11px] text-muted-foreground">
+              {editIncentives.length > 0
+                ? `인센티브 ${editIncentives.length}건이 이미 잡혀 있어 여기서는 안 만듭니다 — 고치려면 인센티브 설정 칸에서`
+                : '적어 두면 저장할 때 인센티브 설정에 그대로 뜹니다 — 거기서 또 넣지 마세요'}
+            </p>
           </div>
           <div className="space-y-1 col-span-2">
             <Label className="text-xs">{t('contracts.additionalServices')}</Label>
