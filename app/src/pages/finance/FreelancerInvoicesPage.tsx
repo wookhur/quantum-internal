@@ -1744,9 +1744,15 @@ function useBillablePayees(month: string, kind: string): BillablePayees {
       set.add(k)
       essayOwners.set(p.studentId, set)
     }
-    const ownsEssay = (person: string | undefined, sid: string | undefined) =>
-      !!sid && !!person
-      && (essayOwners.get(sid)?.has(consultantNameKey(person)) ?? false)
+    // 원서·에세이에 속한 학생이면 누가 맡았든 관리비를 잡지 않는다.
+    // 원서·에세이는 써 준 원서 갯수로 건당 지급되므로, 같은 학생의 미팅리포트
+    // 횟수로 관리비까지 나가면 중복이다. (essayOwners 는 누가 맡았는지 적어
+    // 두지만, 관리비를 뺄지는 사람이 아니라 학생으로 정한다.)
+    const essayStudentIds = new Set(essayPlans.map(p => p.studentId))
+    const ownsEssay = (person: string | undefined, sid: string | undefined) => {
+      void person
+      return !!sid && essayStudentIds.has(sid)
+    }
     // 관리비 — 연 관리비가 정해진 사람은 회당, 아니면 종전 '2회 1개월분'
     byConsultant.forEach((entry, key) => {
       if (annualFeeOf(annualFees, entry.name)) return      // 회당 방식은 아래에서 따로
@@ -2092,14 +2098,10 @@ export function FreelancerInvoicesPage(
       return carryState(st, issueMonth)
     }
     // 관리비: 2회 미팅 완료 학생 (단가는 발행 시 수기입력 → amount 0)
-    //   ⚠️ '내가 원서·에세이를 맡은' 학생만 관리비에서 뺀다 → 그 몫은 에세이
-    //   라인(건당)으로 나가므로 두 줄이 다 서면 같은 사람에게 두 번 나간다.
-    //   관리만 하고 에세이는 다른 사람이 하는 학생은 관리비를 그대로 둔다 —
-    //   그 사람에게는 관리비가 유일한 대가라 중복이 아니다.
-    const essayStudentIdsMine = new Set(
-      essayPlans.filter(p => consultantNameKey(p.consultantName || '') === myKey)
-        .map(p => p.studentId),
-    )
+    //   ⚠️ 원서·에세이에 속한 학생은 누가 맡았든 관리비를 잡지 않는다.
+    //   원서·에세이는 써 준 원서 갯수로 건당 지급되므로, 같은 학생의
+    //   미팅리포트 횟수로 관리비까지 나가면 중복이다.
+    const essayStudentIdsMine = new Set(essayPlans.map(p => p.studentId))
     // 연 관리비가 정해진 컨설턴트는 '회당' 방식 — 미팅 한 건이 한 줄, 금액은 연액 ÷ 횟수.
     const myFee = annualFeeOf(annualFees, effectiveName)
     const perSession: DItem[] = myFee
