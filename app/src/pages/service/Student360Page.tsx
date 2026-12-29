@@ -2042,7 +2042,14 @@ function ApplicationSlots({ studentId, count, canEdit, defaultEditor }: {
       </datalist>
       <div className="space-y-1.5">
         {apps.map((a, i) => row(a.id, a, i))}
-        {Array.from({ length: emptyCount }).map((_, i) => row(`empty-${i}`, undefined, apps.length + i))}
+        {/* 빈 칸 key 는 '몇 번째 빈 칸인가' 가 아니라 '몇 번째 칸인가' 로 적는다.
+            한 칸을 저장하면 그 칸이 저장된 줄로 올라가면서 빈 칸이 하나 줄어드는데,
+            빈 칸 사이의 번호로 key 를 매기면 번호가 통째로 한 칸씩 당겨진다.
+            그러면 React 는 방금 저장한 칸의 컴포넌트를 '그 다음 빈 칸' 으로 알고
+            그대로 둔다 — 적어 둔 학교 이름과 방금 받은 id 를 품은 채로. 그 칸에
+            다음 학교를 적으면 새로 만드는 대신 **앞 학교를 덮어쓴다**. 5개를 적어도
+            같은 이름이 반복되며 되돌아가던 이유다. */}
+        {Array.from({ length: emptyCount }).map((_, i) => row(`empty-${apps.length + i}`, undefined, apps.length + i))}
         {totalSlots === 0 && (
           <p className="text-xs text-muted-foreground">학생정보(또는 계약서)의 <b>원서지원수</b>를 입력하면 칸이 자동 생성됩니다. 계약이 없어도 됩니다 — 아래 버튼으로 직접 추가하셔도 좋습니다.</p>
         )}
