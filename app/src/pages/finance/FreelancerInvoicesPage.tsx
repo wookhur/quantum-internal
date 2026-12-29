@@ -1744,22 +1744,25 @@ function useBillablePayees(month: string, kind: string): BillablePayees {
       set.add(k)
       essayOwners.set(p.studentId, set)
     }
-    // 원서·에세이에 속한 학생이면 누가 맡았든 관리비를 잡지 않는다.
-    // 원서·에세이는 써 준 원서 갯수로 건당 지급되므로, 같은 학생의 미팅리포트
-    // 횟수로 관리비까지 나가면 중복이다. (essayOwners 는 누가 맡았는지 적어
-    // 두지만, 관리비를 뺄지는 사람이 아니라 학생으로 정한다.)
-    const essayStudentIds = new Set(essayPlans.map(p => p.studentId))
-    const ownsEssay = (person: string | undefined, sid: string | undefined) => {
-      void person
-      return !!sid && essayStudentIds.has(sid)
+    // 원서·에세이가 '돈이 나가는 달' — 그 학생의 그 달 관리비는 잡지 않는다.
+    // 원서·에세이는 써 준 원서 갯수로 건당 지급되므로, 같은 달에 미팅리포트
+    // 횟수로 관리비까지 나가면 중복이다. 달 단위로 보는 이유는, 플랜이
+    // 시작하기 전이나 지급을 끊은 뒤(end_month)의 관리비는 중복이 아니어서다.
+    const essayPaidMonths = new Set<string>()
+    for (const pl of essayPlans) {
+      for (const om of carryMonths) {
+        if (essayLineForMonth(pl, om)) essayPaidMonths.add(`${pl.studentId}|${om}`)
+      }
     }
+    const essayCovers = (sid: string | undefined, m: string | undefined) =>
+      !!sid && !!m && essayPaidMonths.has(`${sid}|${m}`)
     // 관리비 — 연 관리비가 정해진 사람은 회당, 아니면 종전 '2회 1개월분'
     byConsultant.forEach((entry, key) => {
       if (annualFeeOf(annualFees, entry.name)) return      // 회당 방식은 아래에서 따로
       void key
       for (const s of entry.students) {
-        if (ownsEssay(entry.name, s.id)) continue
         s.pairs.forEach(bp => {
+          if (essayCovers(s.id, bp.month)) return
           const ln = mgmtLive(s.id, bp.month, bp.idx, entry.name)
           if (!ln) return
           add(entry.name, { key: ln.key, originMonth: bp.month, label: `${s.label} · 관리비${aged(bp.month)}`, amount: 0 }, ln.state)
@@ -1769,7 +1772,7 @@ function useBillablePayees(month: string, kind: string): BillablePayees {
     // 회당 정산 컨설턴트
     annualFees.forEach(fee => {
       const mine = (sessionsByConsultant.get(fee.nameKey) || [])
-        .filter(x => !ownsEssay(fee.displayName, x.studentId))
+        .filter(x => !essayCovers(x.studentId, (x.date || '').slice(0, 7)))
       for (const l of sessionFeeLines(mine, fee, carryMonths)) {
         const ln = live('sess-fee', l.id, l.month, fee.displayName)
         if (!ln) continue
@@ -2098,10 +2101,18 @@ export function FreelancerInvoicesPage(
       return carryState(st, issueMonth)
     }
     // 관리비: 2회 미팅 완료 학생 (단가는 발행 시 수기입력 → amount 0)
-    //   ⚠️ 원서·에세이에 속한 학생은 누가 맡았든 관리비를 잡지 않는다.
-    //   원서·에세이는 써 준 원서 갯수로 건당 지급되므로, 같은 학생의
-    //   미팅리포트 횟수로 관리비까지 나가면 중복이다.
-    const essayStudentIdsMine = new Set(essayPlans.map(p => p.studentId))
+    //   ⚠️ 원서·에세이가 '돈이 나가는 달' 은 그 학생의 관리비를 잡지 않는다.
+    //   원서·에세이는 써 준 원서 갯수로 건당 지급되므로, 같은 달에 미팅리포트
+    //   횟수로 관리비까지 나가면 중복이다. 달 단위로 보는 이유는, 플랜이
+    //   시작하기 전이나 지급을 끊은 뒤(end_month)의 관리비는 중복이 아니어서다.
+    const essayPaidMonths = new Set<string>()
+    for (const pl of essayPlans) {
+      for (const om of carryMonths) {
+        if (essayLineForMonth(pl, om)) essayPaidMonths.add(`${pl.studentId}|${om}`)
+      }
+    }
+    const essayCovers = (sid: string | undefined, m: string | undefined) =>
+      !!sid && !!m && essayPaidMonths.has(`${sid}|${m}`)
     // 연 관리비가 정해진 컨설턴트는 '회당' 방식 — 미팅 한 건이 한 줄, 금액은 연액 ÷ 횟수.
     const myFee = annualFeeOf(annualFees, effectiveName)
     const perSession: DItem[] = myFee
@@ -2110,7 +2121,7 @@ export function FreelancerInvoicesPage(
           // 에세이 라인(총액÷개월수)으로 나가므로, 두 줄이 다 서면 이중청구가 된다.
           // '미팅 2회 = 1개월분' 쪽(mgmt)에는 이 제외가 있었는데 '회당' 쪽에는
           // 빠져 있어서, 연 관리비를 쓰는 컨설턴트만 이중으로 잡히고 있었다.
-          (mySessions.get(myKey) || []).filter(x => !x.studentId || !essayStudentIdsMine.has(x.studentId)),
+          (mySessions.get(myKey) || []).filter(x => !essayCovers(x.studentId, (x.date || '').slice(0, 7))),
           myFee, carryMonths)
           .map((l): DItem | null => {
             const key = lineKey('sess-fee', l.id, l.month)
@@ -2125,7 +2136,7 @@ export function FreelancerInvoicesPage(
 
     // 연 관리비가 없는 컨설턴트는 종전 '미팅 2회 = 1개월분' 방식 그대로.
     const mgmt: DItem[] = myFee ? [] : (byConsultant.get(myKey)?.students || [])
-      .filter(r => r.billable && !essayStudentIdsMine.has(r.id))
+      .filter(r => r.billable)
       // 짝(2회 미팅)마다 라인 1개. 지난 달에 닫힌 짝도 미지급이면 계속 올라온다.
       .flatMap(r => {
         // 어느 달 치인지를 적는다. 종전 '1/3개월분' 은 3분의 1 개월분으로 읽혀,
@@ -2135,6 +2146,7 @@ export function FreelancerInvoicesPage(
         const perMonth = new Map<string, number>()
         for (const bp of r.pairs) perMonth.set(bp.month, (perMonth.get(bp.month) || 0) + 1)
         return r.pairs.map((bp): DItem | null => {
+          if (essayCovers(r.id, bp.month)) return null
           const n = perMonth.get(bp.month) || 1
           const key = lineKey('mgmt', `${r.id}#${bp.idx}`, bp.month)
           const state = mgmtState(key, r.id, bp.month, bp.idx, r.label)
