@@ -216,9 +216,14 @@ export function IncentivePersonSelect({
   )
 }
 
-// 계약 정보: 계약유형 · 원서지원수 · 계약서 PDF — Student360에 자동 연동되는 원본
+// base-ui 의 Select 는 빈 문자열을 '고른 것 없음' 으로 못 읽는다. 비우는 칸을
+// 따로 둬야 잘못 고른 걸 되돌릴 수 있다.
+const NO_REP = '__none__'
+
+// 계약 정보: 계약유형 · 원서지원수 · 세일즈 담당 · 계약서 PDF — Student360에 자동 연동되는 원본
 function ContractInfoCard({ contract, canEdit }: { contract: Contract; canEdit: boolean }) {
   const update = useUpdateContract()
+  const { data: profiles = [] } = useProfiles()
   const [contractType, setContractType] = useState(contract.contractType || '')
   const [appCount, setAppCount] = useState(contract.applicationCount ? String(contract.applicationCount) : '')
   const pdfInputRef = useRef<HTMLInputElement>(null)
@@ -267,6 +272,35 @@ function ContractInfoCard({ contract, canEdit }: { contract: Contract; canEdit: 
         <div className="space-y-1">
           <Label className="text-xs">원서지원수 <span className="text-muted-foreground font-normal">(원서 칸 자동 생성 수)</span></Label>
           <Input type="number" min={0} value={appCount} onChange={e => setAppCount(e.target.value)} onBlur={saveCount} disabled={!canEdit} placeholder="예: 10" className="h-9" />
+        </div>
+        {/* 세일즈 담당 — 계약서에는 안 적혀 있어 사람이 골라야 한다.
+            sales_rep 은 uuid 칸이라 계정이 있는 직원만 들어간다. */}
+        <div className="space-y-1">
+          <Label className="text-xs">세일즈 담당</Label>
+          <Select
+            value={contract.salesRep || NO_REP}
+            onValueChange={v => {
+              if (!canEdit) return
+              const next = v === NO_REP ? '' : v
+              if (next !== (contract.salesRep || '')) update.mutate({ id: contract.id, salesRep: next })
+            }}
+            disabled={!canEdit}
+          >
+            <SelectTrigger className="h-9">
+              <span className={contract.salesRep ? '' : 'text-muted-foreground'}>
+                {profiles.find(p => p.id === contract.salesRep)?.name || '선택'}
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_REP}>— 없음 —</SelectItem>
+              {profiles.map(p => (
+                <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] text-muted-foreground">
+            커미션은 아래 <b>인센티브</b> 칸에서 따로 잡습니다 — 여기만 고르면 기록만 남습니다
+          </p>
         </div>
         <div className="space-y-1">
           <Label className="text-xs">
