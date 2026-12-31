@@ -13,7 +13,7 @@ import { formatCurrency } from '@/types'
 import { useAuth } from '@/contexts/AuthContext'
 import { useIncentivesByInstallment, type IncentiveType } from '@/hooks/useIncentives'
 import { useAllExtraInstallments } from '@/hooks/useExternalFees'
-import { useAllInvoices, useUpdateInvoiceStatus, useSetInvoicePaidDate, useInvoiceItems, useDeleteInvoice, invoiceDisplayName, usePaidCoveredIncentiveKeys, usePaidCommissionMatches, useAttachIncentivesToPaidInvoice, type FreelancerInvoice } from '@/hooks/useFreelancerInvoices'
+import { useAllInvoices, useUpdateInvoiceStatus, useSetInvoicePaidDate, useInvoiceItems, useDeleteInvoice, invoiceDisplayName, usePaidCoveredIncentiveKeys, usePaidCommissionMatches, useAttachIncentivesToPaidInvoice, useInvoiceCoverage, invoicePersonKey, type FreelancerInvoice } from '@/hooks/useFreelancerInvoices'
 import { todayKST } from '@/lib/date'
 import { Input } from '@/components/ui/input'
 import { Banknote, RefreshCw, Download, ChevronDown, ChevronRight } from 'lucide-react'
@@ -1249,6 +1249,33 @@ function IncentivePayoutLedger({ linesByPerson, status, months, defaultMonth, ca
   toggling: boolean
 }) {
   const [m, setM] = useState(defaultMonth)
+  // 지급 원장(인보이스) — 그 사람의 그 달 인센티브 인보이스가 실제로 있는지 본다
+  const paidCoverage = useInvoiceCoverage()
+
+  /**
+   * 인보이스 없이 지급완료를 찍으려 할 때 한 번 묻는다.
+   *
+   * 2026-11-30 에 인센티브 인보이스가 없는 11줄이 「지급 2026-11」 로 찍혔다.
+   * 그 달에 들어온 돈은 관리비(사업자 파트너) 인보이스였는데, 인센티브도
+   * 정산된 것으로 본 것이다. 찍힌 줄은 청구 목록에서 빠지므로, 받지 못한
+   * 인센티브가 조용히 사라진다. 그래서 인보이스가 없으면 먼저 알린다.
+   *
+   * 막지는 않는다 — 인보이스 없이 현금으로 지급하는 길이 실제로 있다.
+   */
+  const invoiceExistsFor = (person: string, month: string) => {
+    const slot = paidCoverage.get(invoicePersonKey(person))?.get(`incentive:${month}`)
+    return !!slot?.paid
+  }
+  const confirmNoInvoice = (person: string, month: string) => {
+    if (invoiceExistsFor(person, month)) return true
+    return window.confirm(
+      `${person} 님의 ${month} 인센티브 인보이스가 없습니다.\n\n`
+      + '인보이스 없이 현금으로 지급한 건가요?\n\n'
+      + '그렇지 않다면 「취소」를 누르세요. 지급완료로 찍으면 이 줄은 청구 목록에서 '
+      + '빠져, 받지 못한 인센티브가 그대로 사라집니다.\n\n'
+      + '(그 달 관리비·파트너 인보이스가 지급된 것은 인센티브 지급이 아닙니다.)',
+    )
+  }
 
   // 선택 월 M 기준 라인 수집:
   //  · 지급완료(당월): received && receivedMonth === M
@@ -1277,25 +1304,23 @@ function IncentivePayoutLedger({ linesByPerson, status, months, defaultMonth, ca
   const personCount = new Set(rows.map(r => r.person)).size
   const pendingRows = rows.filter(r => !r.received)
 
-  // 전체 라인(이미 지급완료 포함)을 각 발생월로 재정렬 — 현재 월 필터와 무관하게 전 기간 대상
-  const allLineRows = useMemo(() => {
-    const out: { key: string; month: string }[] = []
-    linesByPerson.forEach(lines => lines.forEach(l => out.push({ key: l.id, month: l.month })))
-    return out
-  }, [linesByPerson])
-
   // 미지급 전체를 각 라인의 발생월 기준으로 일괄 지급완료
   const bulkPayByOrigin = () => {
     if (!pendingRows.length) return
-    if (!confirm(`미지급 ${pendingRows.length}건을 각 항목의 발생월 기준으로 지급완료 처리할까요?\n(예: 2026-06 발생분 → 2026-06 지급완료)`)) return
+    // 인보이스가 없는 줄이 섞여 있으면 몇 건인지 먼저 알린다 — 줄 단위 경고와 같은 이유다
+    const noInv = pendingRows.filter(r => !invoiceExistsFor(r.person, r.line.month))
+    const who = [...new Set(noInv.map(r => r.person))]
+    if (!confirm(
+      `미지급 ${pendingRows.length}건을 각 항목의 발생월 기준으로 지급완료 처리할까요?\n`
+      + '(예: 2026-06 발생분 → 2026-06 지급완료)\n\n'
+      + (noInv.length
+        ? `⚠️ 이 중 ${noInv.length}건은 그 달 인센티브 인보이스가 없습니다.\n`
+          + `(${who.slice(0, 5).join(', ')}${who.length > 5 ? ` 외 ${who.length - 5}명` : ''})\n\n`
+          + '인보이스 없이 현금으로 지급한 건만 찍으세요. 아니라면 그 줄은 '
+          + '청구 목록에서 빠져 받지 못한 인센티브가 사라집니다.'
+        : '그 달 인센티브 인보이스가 모두 확인됩니다.'),
+    )) return
     onBulk(pendingRows.map(r => ({ key: r.line.id, received: true, month: r.line.month })))
-  }
-
-  // 전체(이미 지급완료 포함)를 발생월로 재정렬 — 잘못 찍힌 월 정리용
-  const realignAll = () => {
-    if (!allLineRows.length) return
-    if (!confirm(`전체 ${allLineRows.length}건을 각 항목의 발생월로 지급완료 재정렬할까요?\n이미 지급완료된 건의 월도 발생월로 덮어씁니다. (잘못된 월 정리용)`)) return
-    onBulk(allLineRows.map(r => ({ key: r.key, received: true, month: r.month })))
   }
 
   return (
@@ -1311,12 +1336,10 @@ function IncentivePayoutLedger({ linesByPerson, status, months, defaultMonth, ca
               <Banknote className="size-4" /> 발생월 기준 일괄 지급완료 ({pendingRows.length}건)
             </Button>
           )}
-          {canToggle && allLineRows.length > 0 && (
-            <Button size="sm" variant="ghost" className="h-8 gap-1 text-muted-foreground hover:text-violet-700"
-              disabled={toggling} onClick={realignAll} title="이미 지급완료된 건 포함, 전체를 발생월로 다시 맞춤(잘못된 월 정리)">
-              <RefreshCw className="size-3.5" /> 전체 발생월로 재정렬
-            </Button>
-          )}
+          {/* 「전체 발생월로 재정렬」 버튼은 뺐다.
+              확인창 한 번에 전 직원의 전 기간 인센티브를 모두 지급완료로 만들고,
+              이미 찍힌 지급월까지 덮어썼다. 되돌릴 길이 없는 버튼을 지급 원장에
+              둘 이유가 없다. 월이 잘못 찍힌 건은 그 줄의 「취소」로 고친다. */}
           <div className="ml-auto flex items-center gap-2">
             <Label className="text-xs text-muted-foreground">정산월</Label>
             <Select value={m} onValueChange={v => v && setM(v)}>
@@ -1382,7 +1405,10 @@ function IncentivePayoutLedger({ linesByPerson, status, months, defaultMonth, ca
                       </div>
                     ) : canToggle ? (
                       <PayLineCell line={r.line} months={months} disabled={toggling}
-                        onPay={(month) => onToggle(r.line.id, true, month)} />
+                        onPay={(month) => {
+                          if (!confirmNoInvoice(r.person, month)) return
+                          onToggle(r.line.id, true, month)
+                        }} />
                     ) : (
                       <Badge variant="outline" className="text-amber-600 border-amber-200">미지급</Badge>
                     )}
