@@ -50,6 +50,7 @@ import {
   usePaidCoveredIncentiveKeys,
   useInvoiceCoverage,
   slotCoversLine,
+  slotPendingCoversLine,
   invoicePersonKey,
   invoiceDisplayName,
   type FreelancerInvoice,
@@ -2046,8 +2047,14 @@ export function FreelancerInvoicesPage(
       const coveredIncentive = (om: string, label: string) =>
         slotCoversLine(paidCoverage.get(invoicePersonKey(effectiveName))?.get(`incentive:${om}`), label)
         || slotCoversLine(paidCoverage.get(invoicePersonKey(payeeName))?.get(`incentive:${om}`), label)
+      // 제출·승인만 하고 아직 지급 안 된 인보이스가 담은 줄도 내린다 — 이미 청구한
+      // 돈이다. 종전에는 지급완료만 봐서, 제출해 둔 줄이 다음 달에 또 올라왔다.
+      const pendingIncentive = (key: string, om: string, label: string) =>
+        slotPendingCoversLine(paidCoverage.get(invoicePersonKey(effectiveName))?.get(`incentive:${om}`), key, label)
+        || slotPendingCoversLine(paidCoverage.get(invoicePersonKey(payeeName))?.get(`incentive:${om}`), key, label)
       for (const l of (linesByPerson.get(myName) || [])) {
         if (paidCoveredKeys.has(l.id) || coveredIncentive(l.month, l.label)) continue
+        if (pendingIncentive(l.id, l.month, l.label)) continue
         const st = incentiveStatus.get(l.id)
         if (st?.received) {
           if (st.receivedMonth === issueMonth) out.push({ id: l.id, label: l.label, amount: l.amount, originMonth: l.month, received: true, sourceDetail: l.sourceDetail })
@@ -2093,14 +2100,23 @@ export function FreelancerInvoicesPage(
       return slotCoversLine(paidCoverage.get(invoicePersonKey(payeeName))?.get(slot), label)
     }
 
+    /** 제출·승인만 된(지급 전) 인보이스가 이 줄을 담았는가 — 이미 청구한 돈이다 */
+    const pendingByInvoice = (key: string, originMonth: string, label: string) => {
+      const slot = `${boardGroup}:${originMonth}`
+      return slotPendingCoversLine(paidCoverage.get(invoicePersonKey(effectiveName))?.get(slot), key, label)
+        || slotPendingCoversLine(paidCoverage.get(invoicePersonKey(payeeName))?.get(slot), key, label)
+    }
+
     const lineState = (key: string, originMonth: string, label: string) =>
       paidCoveredKeys.has(key) || coveredByInvoice(originMonth, label)
+        || pendingByInvoice(key, originMonth, label)
         ? 'hide'
         : carryState(incentiveStatus.get(key), issueMonth)
     // 새 번호로 못 찾으면 옛 번호로 찍어 둔 표시를 가져다 쓴다(legacyMgmtReceivedMap 설명 참고)
     const legacyMgmt = legacyMgmtReceivedMap(incentiveStatus)
     const mgmtState = (key: string, sid: string, month: string, idx: number, label: string) => {
-      if (paidCoveredKeys.has(key) || coveredByInvoice(month, label)) return 'hide'
+      if (paidCoveredKeys.has(key) || coveredByInvoice(month, label)
+        || pendingByInvoice(key, month, label)) return 'hide'
       const st = incentiveStatus.get(key) || (legacyMgmt.get(`${sid}|${month}`) || [])[idx - 1]
       return carryState(st, issueMonth)
     }
@@ -2397,6 +2413,23 @@ export function FreelancerInvoicesPage(
       || slotCoversLine(paidCoverage.get(invoicePersonKey(payeeName))?.get(`incentive:${om}`), label)
     return (linesByPerson.get(myName) || [])
       .filter(l => l.month <= issueMonth && !paidCoveredKeys.has(l.id) && coveredIncentive(l.month, l.label))
+      .sort((a, b) => a.month.localeCompare(b.month))
+  }, [isIncentive, linesByPerson, myName, issueMonth, paidCoveredKeys, paidCoverage, effectiveName, payeeName])
+
+  /**
+   * 제출·승인만 되고 아직 지급 안 된 인보이스로 내려간 줄.
+   *
+   * 청구 목록에서는 빼야 두 번 청구하지 않는다. 그런데 그냥 사라지면 '못 받은
+   * 돈이 없어졌다' 로 보여, 오늘처럼 줄마다 손으로 지급완료를 찍게 된다.
+   * 빼되, 얼마가 지급 대기인지는 따로 보여 준다.
+   */
+  const pendingCoveredLines = useMemo(() => {
+    if (!isIncentive) return []
+    const pendingIncentive = (key: string, om: string, label: string) =>
+      slotPendingCoversLine(paidCoverage.get(invoicePersonKey(effectiveName))?.get(`incentive:${om}`), key, label)
+      || slotPendingCoversLine(paidCoverage.get(invoicePersonKey(payeeName))?.get(`incentive:${om}`), key, label)
+    return (linesByPerson.get(myName) || [])
+      .filter(l => l.month <= issueMonth && !paidCoveredKeys.has(l.id) && pendingIncentive(l.id, l.month, l.label))
       .sort((a, b) => a.month.localeCompare(b.month))
   }, [isIncentive, linesByPerson, myName, issueMonth, paidCoveredKeys, paidCoverage, effectiveName, payeeName])
 
@@ -2970,7 +3003,8 @@ export function FreelancerInvoicesPage(
               아예 없었고, 줄을 끌 버튼도 없어서 지급을 끝낸 달이 영영 올라왔다. */}
           <p className="text-[11px] text-muted-foreground">
             <b>이 목록은 지급 원장을 보고 저절로 정리됩니다</b> — 그 사람의 그 정산월 인보이스가 <b>지급완료</b>
-            (지급일 기록)이면 그 달 줄은 올라오지 않습니다. 줄마다 따로 누르지 않아도 됩니다.
+            (지급일 기록)이거나 <b>이미 제출·승인</b>돼 지급만 남았으면 그 줄은 올라오지 않습니다.
+            줄마다 따로 누르지 않아도 됩니다.
             {' '}줄을 직접 누르는 것은 <b>인보이스 없이 현금으로 지급한 건</b>이나 <b>쪼개 지급해 일부만 끝난 달</b>을
             맞출 때 쓰세요 (대표·부대표·재무이사{canToggleReceived ? '' : ' — 현재 계정은 조회만 가능'}).
             {' '}미지급 건은 최근 {CARRY_OVER_MONTHS}개월까지 (원래 달) 태그를 달고 함께 올라옵니다.
@@ -2999,6 +3033,29 @@ export function FreelancerInvoicesPage(
                 <b> 이 줄들이 실제로 그 인보이스에 담겼는지는 알 수 없습니다</b> — 정산이 끝난 뒤에 수수료 대상을
                 채운 건이라면 아직 못 받으신 돈입니다. 인보이스 상세에서 항목을 대조해 보시고, 빠져 있으면
                 <b> 직접 입력</b>으로 그 건만 따로 발행하세요.
+              </p>
+            </details>
+          )}
+          {/* 제출·승인만 된 인보이스로 내려간 줄 — 이미 청구한 돈이라 목록에서는 빼지만,
+              그냥 사라지면 '못 받은 돈이 없어졌다' 로 보인다. 얼마가 대기 중인지 남긴다. */}
+          {isIncentive && pendingCoveredLines.length > 0 && (
+            <details className="mt-1 rounded-md border border-sky-200 bg-sky-50/50 p-2">
+              <summary className="cursor-pointer text-xs font-medium text-sky-800 select-none">
+                🧾 이미 청구함 · 지급 대기 {pendingCoveredLines.length}건 · {formatKRW(pendingCoveredLines.reduce((s, l) => s + l.amount, 0))}
+              </summary>
+              <div className="mt-2 divide-y divide-sky-200/70">
+                {pendingCoveredLines.map(l => (
+                  <div key={l.id} className="flex items-start gap-3 py-1.5 text-xs">
+                    <span className="w-16 shrink-0 text-sky-700">{monthLabelKo(l.month, issueMonth)}분</span>
+                    <span className="flex-1 truncate" title={l.label}>{l.label}</span>
+                    <span className="tabular-nums shrink-0">{formatKRW(l.amount)}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-2 text-[11px] text-sky-800">
+                이 줄들은 <b>이미 인보이스로 제출·승인</b>됐고 지급만 남았습니다. 그래서 이번 달 청구에서는
+                뺐습니다 — 다시 넣으면 <b>같은 돈을 두 번 청구</b>하게 됩니다. 지급이 늦어지고 있다면 재무에
+                확인하세요. 인보이스가 <b>지급완료</b>로 바뀌면 이 칸도 사라집니다.
               </p>
             </details>
           )}

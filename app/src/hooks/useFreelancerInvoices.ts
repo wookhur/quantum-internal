@@ -536,6 +536,12 @@ export interface InvoiceSlotState {
   paidKeyless?: boolean
   /** 그 옛 인보이스들의 항목명 — 이 줄이 실제로 담겼는지 이름으로 맞춰 본다. */
   paidItemNames?: string[]
+  /** 제출·승인됐지만 아직 지급 전인 인보이스가 담은 줄 키 */
+  pendingKeys?: string[]
+  /** 그 인보이스들의 항목명 — 지급완료 건과 같은 방식으로 대조한다 */
+  pendingItemNames?: string[]
+  /** 그 중에 줄 키를 안 든 인보이스가 있는가 */
+  pendingKeyless?: boolean
 }
 
 /** 라벨에서 사람 이름을 뽑는다. '남연주 Clare Nam · 김효진수학 8월' → ko:['남연주'] en:'clarenam' */
@@ -566,6 +572,28 @@ export function slotCoversLine(slot: InvoiceSlotState | undefined, lineLabel: st
   //  그 사람의 그 달 줄 전체' 를 내려서, 그 인보이스가 담지 않은 줄까지 사라졌다.)
   if (!slot.paidKeyless) return nameCovered(items, lineLabel, false)
   if (!items.length) return true               // 항목을 못 읽음 → 종전대로 그 달 전체
+  return nameCovered(items, lineLabel, true)
+}
+
+/**
+ * 제출·승인됐지만 아직 지급 전인 인보이스가 이 줄을 담았는가.
+ *
+ * 종전에는 지급완료(paid_date)된 인보이스만 줄을 내렸다. 그래서 이미 제출해
+ * 승인까지 받은 줄이 다음 달 청구 목록에 아무 표시 없이 다시 올라왔고,
+ * 그대로 발행하면 같은 돈을 두 번 청구하게 된다. 2026-10·11 인센티브
+ * 인보이스(₩2,343,056 · ₩1,098,760)가 통째로 그렇게 다시 올라와 있었다.
+ *
+ * 판정은 지급완료 건과 같다 — 줄 키가 있으면 키로, 옛 인보이스처럼 키가
+ * 없으면 항목명의 사람 이름으로 맞춰 본다.
+ */
+export function slotPendingCoversLine(
+  slot: InvoiceSlotState | undefined, lineKey: string, lineLabel: string,
+): boolean {
+  if (!slot) return false
+  if ((slot.pendingKeys || []).includes(lineKey)) return true
+  const items = slot.pendingItemNames || []
+  if (!slot.pendingKeyless) return nameCovered(items, lineLabel, false)
+  if (!items.length) return false   // 항목을 못 읽었으면 내리지 않는다 — 지급 전이라 덜 위험한 쪽으로
   return nameCovered(items, lineLabel, true)
 }
 
@@ -692,6 +720,15 @@ export function useInvoiceCoverage() {
             // created_at 오름차순이라 뒤에 오는 것이 더 최근 — 그대로 덮는다
             cur.pendingStatus = r.status as InvoiceSlotState['pendingStatus']
             cur.pendingAmount = Number(r.total_amount) || 0
+            // 제출·승인된 건은 '이미 청구한 것' 이다. 초안은 아직 아니고, 반려는
+            // 청구가 아니다 — 그 둘은 담지 않는다.
+            const st = r.status as string
+            if (st === 'submitted' || st === 'approved') {
+              const keys = (r.covered_incentive_keys as string[]) || []
+              if (keys.length) cur.pendingKeys = [...(cur.pendingKeys || []), ...keys]
+              else cur.pendingKeyless = true
+              cur.pendingItemNames = [...(cur.pendingItemNames || []), ...items.map(it => it.name).filter(Boolean)]
+            }
           }
           slots.set(slot, cur)
         }
