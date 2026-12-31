@@ -20,7 +20,7 @@ import { useContract, useCancelContract, useUpdateContract, useDeleteContract } 
 import { useUpdateInstallment, useCreateInstallments, useDeleteInstallment } from '@/hooks/useInstallments'
 import { useRevenueSharesByInstallments, useCreateRevenueShares, useUpdateRevenueShare, useDeleteRevenueShare } from '@/hooks/useRevenueShares'
 import { useECActivities } from '@/hooks/useECActivities'
-import { useContractIncentives, useCreateIncentive, useDeleteIncentive, useSetIncentiveOverrides, useSetIncentiveFixedAmount, useIncentiveRecipients, useCreateIncentiveRecipient, INCENTIVE_TYPES, type IncentiveType, type ContractIncentive } from '@/hooks/useIncentives'
+import { useContractIncentives, useCreateIncentive, useSetIncentivePercentage, useDeleteIncentive, useSetIncentiveOverrides, useSetIncentiveFixedAmount, useIncentiveRecipients, useCreateIncentiveRecipient, INCENTIVE_TYPES, type IncentiveType, type ContractIncentive } from '@/hooks/useIncentives'
 import { useProfiles, canAccessAccount } from '@/hooks/useProfiles'
 import { useIncentiveStatus } from '@/hooks/useIncentiveStatus'
 import { useCanEdit } from '@/hooks/usePermissions'
@@ -2759,6 +2759,7 @@ function ContractEditDialog({
   // 만들면 같은 건이 두 번 지급된다.
   const { data: editIncentives = [] } = useContractIncentives(contract.id)
   const createIncentive = useCreateIncentive()
+  const setPct = useSetIncentivePercentage()
   const buildForm = useCallback(() => ({
     contractorName: contract.contractorName || '',
     studentName: contract.studentName || '',
@@ -2771,7 +2772,10 @@ function ContractEditDialog({
     applicationCount: contract.applicationCount ? String(contract.applicationCount) : '',
     additionalServices: contract.additionalServices || '',
     salesRep: contract.salesRep || '',
-    salesPct: '',
+    // 이미 잡혀 있으면 그 요율을 미리 띄운다 — 빈칸이면 지금 몇 %인지 알 수 없다
+    salesPct: String(
+      editIncentives.find(i => i.profileId === contract.salesRep)?.percentage || '',
+    ),
     address: contract.address || '',
     residenceCountry: contract.residenceCountry || '',
     isVerbal: contract.isVerbal === true,
@@ -2786,7 +2790,7 @@ function ContractEditDialog({
     currency: (contract.currency || 'KRW') as 'KRW' | 'USD',
     paymentAccount: (contract.paymentAccount || 'KR') as 'KR' | 'US',
     notes: contract.notes || '',
-  }), [contract])
+  }), [contract, editIncentives])
 
   const [form, setForm] = useState(buildForm)
 
@@ -2797,16 +2801,30 @@ function ContractEditDialog({
 
   const set = (k: keyof typeof form, v: string) => setForm(f => ({ ...f, [k]: v }))
 
-  // 고른 담당자가 이 계약에 이미 잡혀 있는가. 사람이 다르면 각자의 몫이라
-  // 막지 않는다 — 같은 사람을 또 넣을 때만 두 번 나간다.
-  const alreadyHasIncentive = !!form.salesRep
-    && editIncentives.some(i => i.profileId === form.salesRep)
+  // 고른 담당자가 이 계약에 이미 잡혀 있으면 그 줄을 집는다. 새로 만들면
+  // 두 번 나가므로, 있는 줄의 요율을 고치는 쪽으로 간다.
+  const existingIncentive = form.salesRep
+    ? editIncentives.find(i => i.profileId === form.salesRep)
+    : undefined
+  // 금액 지정 건은 요율을 안 쓴다 — 여기서 건드리면 약속한 금액이 흔들린다.
+  const lockedByFixed = !!existingIncentive && existingIncentive.fixedAmount != null
 
   const submit = () => {
-    // 고른 담당자 앞으로 요율을 골랐고, 그 사람이 아직 안 잡혀 있을 때만 만든다.
-    // 같은 사람을 또 넣으면 두 번 나간다 — 그때는 칸이 잠겨 여기까지 오지 않는다.
     const pct = Number(form.salesPct)
-    if (!alreadyHasIncentive && form.salesRep && pct > 0) {
+    // 이미 잡혀 있으면 그 줄의 요율만 고친다. 새로 만들면 두 번 나간다.
+    // 이미 지급된 회차가 있으면 금액이 달라지므로 한 번 묻는다 — 취소하면
+    // 요율만 그대로 두고 나머지 수정은 저장한다.
+    if (existingIncentive && pct > 0 && pct !== existingIncentive.percentage && !lockedByFixed) {
+      const who = editProfiles.find(p => p.id === form.salesRep)?.name || '이 담당자'
+      if (window.confirm(
+        `${who} 님의 인센티브 요율을 ${existingIncentive.percentage}% → ${pct}% 로 바꿉니다.\n\n`
+        + '이미 지급된 회차가 있으면 그 금액과 어긋나게 됩니다.',
+      )) {
+        setPct.mutate({ incentiveId: existingIncentive.id, percentage: pct })
+      }
+    }
+    // 아직 안 잡힌 사람이면 새로 만든다.
+    if (!existingIncentive && form.salesRep && pct > 0) {
       createIncentive.mutate({
         contract_id: contract.id,
         profile_id: form.salesRep,
@@ -2918,27 +2936,37 @@ function ContractEditDialog({
             <Select
               value={form.salesPct || NO_REP}
               onValueChange={v => set('salesPct', !v || v === NO_REP ? '' : v)}
-              disabled={!form.salesRep || alreadyHasIncentive}
+              disabled={!form.salesRep || lockedByFixed}
             >
               <SelectTrigger>
                 <span className={form.salesPct ? '' : 'text-muted-foreground'}>
-                  {alreadyHasIncentive ? '이미 잡혀 있음'
+                  {lockedByFixed ? '금액 지정 건'
                     : !form.salesRep ? '담당자를 먼저 고르세요'
                     : form.salesPct ? `${form.salesPct}%` : '선택'}
                 </span>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NO_REP}>— 안 만듦 —</SelectItem>
-                {Array.from({ length: 10 }, (_, i) => String(i + 1)).map(n => (
-                  <SelectItem key={n} value={n}>
-                    {n}%{Number(n) === INCENTIVE_TYPES.cold_call.defaultPct ? ' (콜드콜 기본)' : ''}
-                  </SelectItem>
-                ))}
+                {/* 이미 잡힌 요율이 1~10 밖이면(파트너 20% 등) 그 값도 넣는다 —
+                    목록에 없으면 고른 값이 빈칸으로 보이다가 조용히 바뀐다. */}
+                {(() => {
+                  const base = Array.from({ length: 10 }, (_, i) => i + 1)
+                  const cur = existingIncentive?.percentage
+                  const all = cur && !base.includes(cur) ? [...base, cur].sort((a, b) => a - b) : base
+                  return all.map(n => (
+                    <SelectItem key={n} value={String(n)}>
+                      {n}%{n === INCENTIVE_TYPES.cold_call.defaultPct ? ' (콜드콜 기본)' : ''}
+                      {n === cur ? ' · 지금' : ''}
+                    </SelectItem>
+                  ))
+                })()}
               </SelectContent>
             </Select>
             <p className="text-[11px] text-muted-foreground">
-              {alreadyHasIncentive
-                ? '이 담당자는 이 계약에 이미 잡혀 있습니다 — 고치려면 인센티브 설정 칸에서'
+              {lockedByFixed
+                ? '금액으로 약속한 건이라 요율을 안 씁니다 — 금액은 인센티브 설정 칸에서'
+                : existingIncentive
+                ? `지금 ${existingIncentive.percentage}% 로 잡혀 있습니다 — 바꾸면 그 줄의 요율이 수정됩니다`
                 : '고르면 저장할 때 인센티브 설정에 그대로 뜹니다 — 거기서 또 넣지 마세요'}
             </p>
           </div>

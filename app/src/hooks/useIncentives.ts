@@ -562,6 +562,29 @@ export function useSetIncentiveFixedAmount() {
   })
 }
 
+/**
+ * 이미 잡힌 인센티브의 요율만 고친다.
+ *
+ * 계약 수정 창에서 담당자를 고르면 그 사람이 이미 잡혀 있는 경우가 있다.
+ * 그때 새로 만들면 두 번 나가므로, 있는 줄의 요율을 고치는 길을 따로 둔다.
+ */
+export function useSetIncentivePercentage() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ incentiveId, percentage }: { incentiveId: string; percentage: number }) => {
+      const { error } = await supabase
+        .from('contract_incentives')
+        .update({ percentage })
+        .eq('id', incentiveId)
+      if (error) throw error
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['incentives'] })
+      qc.invalidateQueries({ queryKey: ['contracts'] })
+    },
+  })
+}
+
 export function useSetIncentiveOverrides() {
   const qc = useQueryClient()
   return useMutation({
