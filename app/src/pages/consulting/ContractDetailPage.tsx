@@ -304,7 +304,8 @@ function ContractInfoCard({ contract, canEdit }: { contract: Contract; canEdit: 
               나오기 때문이다. 그래서 인센티브가 하나도 없을 때만 만들 거리를
               내어 준다. 조용히 만들지 않는 건, 지난 계약의 지급 내역이 모르는
               사이에 생기면 안 되기 때문이다 — 누른 것만 생긴다. */}
-          {canEdit && contract.salesRep && incentives.length === 0 ? (
+          {canEdit && contract.salesRep
+            && !incentives.some(i => i.profileId === contract.salesRep) ? (
             <Button
               variant="outline"
               size="sm"
@@ -2796,11 +2797,16 @@ function ContractEditDialog({
 
   const set = (k: keyof typeof form, v: string) => setForm(f => ({ ...f, [k]: v }))
 
+  // 고른 담당자가 이 계약에 이미 잡혀 있는가. 사람이 다르면 각자의 몫이라
+  // 막지 않는다 — 같은 사람을 또 넣을 때만 두 번 나간다.
+  const alreadyHasIncentive = !!form.salesRep
+    && editIncentives.some(i => i.profileId === form.salesRep)
+
   const submit = () => {
-    // 세일즈 담당 + 요율을 적었고, 아직 인센티브가 하나도 없을 때만 만든다.
-    // 이미 있으면 칸이 잠겨 있어 여기까지 오지 않는다 — 이중 지급 방지.
+    // 고른 담당자 앞으로 요율을 골랐고, 그 사람이 아직 안 잡혀 있을 때만 만든다.
+    // 같은 사람을 또 넣으면 두 번 나간다 — 그때는 칸이 잠겨 여기까지 오지 않는다.
     const pct = Number(form.salesPct)
-    if (editIncentives.length === 0 && form.salesRep && pct > 0) {
+    if (!alreadyHasIncentive && form.salesRep && pct > 0) {
       createIncentive.mutate({
         contract_id: contract.id,
         profile_id: form.salesRep,
@@ -2876,8 +2882,9 @@ function ContractEditDialog({
             <Label className="text-xs">{t('contracts.applicationCount')}</Label>
             <Input type="number" value={form.applicationCount} onChange={e => set('applicationCount', e.target.value)} placeholder={t('contractDetail.applicationCountPlaceholder')} />
           </div>
-          {/* 세일즈 담당 — 계약서에는 안 적혀 있어 사람이 골라야 한다.
-              계정이 있는 직원만 담는 칸이다(uuid). */}
+          {/* 세일즈 담당과 요율은 한 줄에 둔다 — 따로 떨어져 있으면 담당만 고르고
+              요율을 못 보고 지나친다. 그러면 이름만 남고 커미션은 안 잡힌다. */}
+          <div className="col-span-2 grid grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label className="text-xs">세일즈 담당</Label>
             <Select
@@ -2897,32 +2904,44 @@ function ContractEditDialog({
               </SelectContent>
             </Select>
           </div>
-          {/* 인센티브 요율 — 적어 두면 저장할 때 그 사람 앞으로 인센티브가 잡혀,
-              인센티브 설정 칸에 그대로 뜬다. 이미 잡힌 게 있으면 칸을 잠근다:
-              여기서 또 만들면 같은 건이 두 번 지급된다. */}
+          {/* 인센티브 요율 — 1~10% 중에 고른다. 저장하면 그 사람 앞으로 인센티브가
+              잡혀 인센티브 설정 칸에 그대로 뜬다.
+              잠그는 조건은 '그 사람이 이 계약에 이미 잡혀 있을 때' 뿐이다. 종전에는
+              계약에 인센티브가 하나라도 있으면 통째로 잠갔는데, 그러면 다른 사람이
+              이미 잡혀 있다는 이유로 새 담당자의 요율을 못 적었다. 사람이 다르면
+              두 번 나가는 게 아니라 각자의 몫이라 막을 이유가 없다. */}
           <div className="space-y-1">
             <Label className="text-xs">
-              인센티브 요율
+              세일즈 인센티브 요율
               <span className="ml-1 font-normal text-muted-foreground">(%)</span>
             </Label>
-            <Input
-              type="number"
-              min={0}
-              step="0.5"
-              value={form.salesPct}
-              onChange={e => set('salesPct', e.target.value)}
-              disabled={editIncentives.length > 0 || !form.salesRep}
-              placeholder={
-                editIncentives.length > 0 ? '이미 잡혀 있음'
-                  : !form.salesRep ? '담당자를 먼저 고르세요'
-                  : `예: ${INCENTIVE_TYPES.cold_call.defaultPct} (비우면 안 만듦)`
-              }
-            />
+            <Select
+              value={form.salesPct || NO_REP}
+              onValueChange={v => set('salesPct', !v || v === NO_REP ? '' : v)}
+              disabled={!form.salesRep || alreadyHasIncentive}
+            >
+              <SelectTrigger>
+                <span className={form.salesPct ? '' : 'text-muted-foreground'}>
+                  {alreadyHasIncentive ? '이미 잡혀 있음'
+                    : !form.salesRep ? '담당자를 먼저 고르세요'
+                    : form.salesPct ? `${form.salesPct}%` : '선택'}
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_REP}>— 안 만듦 —</SelectItem>
+                {Array.from({ length: 10 }, (_, i) => String(i + 1)).map(n => (
+                  <SelectItem key={n} value={n}>
+                    {n}%{Number(n) === INCENTIVE_TYPES.cold_call.defaultPct ? ' (콜드콜 기본)' : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <p className="text-[11px] text-muted-foreground">
-              {editIncentives.length > 0
-                ? `인센티브 ${editIncentives.length}건이 이미 잡혀 있어 여기서는 안 만듭니다 — 고치려면 인센티브 설정 칸에서`
-                : '적어 두면 저장할 때 인센티브 설정에 그대로 뜹니다 — 거기서 또 넣지 마세요'}
+              {alreadyHasIncentive
+                ? '이 담당자는 이 계약에 이미 잡혀 있습니다 — 고치려면 인센티브 설정 칸에서'
+                : '고르면 저장할 때 인센티브 설정에 그대로 뜹니다 — 거기서 또 넣지 마세요'}
             </p>
+          </div>
           </div>
           <div className="space-y-1 col-span-2">
             <Label className="text-xs">{t('contracts.additionalServices')}</Label>
