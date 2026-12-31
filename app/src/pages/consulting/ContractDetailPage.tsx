@@ -2955,8 +2955,7 @@ function ContractEditDialog({
                   const all = cur && !base.includes(cur) ? [...base, cur].sort((a, b) => a - b) : base
                   return all.map(n => (
                     <SelectItem key={n} value={String(n)}>
-                      {n}%{n === INCENTIVE_TYPES.cold_call.defaultPct ? ' (콜드콜 기본)' : ''}
-                      {n === cur ? ' · 지금' : ''}
+                      {n}%{n === cur ? ' · 지금' : ''}
                     </SelectItem>
                   ))
                 })()}
