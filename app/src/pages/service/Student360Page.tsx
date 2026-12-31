@@ -119,7 +119,7 @@ import { useStudentStatusFlags } from '@/hooks/useServiceDashboard'
 
 const COMM_PLATFORMS = ['KakaoTalk', 'WhatsApp', 'WeChat', 'Email', 'Etc'] as const
 
-const MEETING_TYPES = ['1st', '2nd', '3rd', '4th', '5th', 'Regular', 'Complain'] as const
+const MEETING_TYPES = ['Regular', 'Special', 'Complain'] as const
 
 const WEEK_PATTERNS = [
   { value: '1/3', label: '1/3주차' },
@@ -4938,7 +4938,12 @@ function MeetingDialog({ studentId, meeting, trigger, createdBy, canEdit }: {
             <Select value={form.meetingType} onValueChange={v => set('meetingType', v)}>
               <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
               <SelectContent>
-                {MEETING_TYPES.map(mt => <SelectItem key={mt} value={mt}>{mt}</SelectItem>)}
+                {/* 옛 값(1st~5th)으로 저장된 미팅은 그 값도 얹어 준다 — 목록에 없으면
+                    고를 수 없는 값이 선택된 것처럼 보이다가 빈칸으로 바뀐다. */}
+                {(form.meetingType && !MEETING_TYPES.includes(form.meetingType as typeof MEETING_TYPES[number])
+                  ? [form.meetingType, ...MEETING_TYPES]
+                  : [...MEETING_TYPES]
+                ).map(mt => <SelectItem key={mt} value={mt}>{mt}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
