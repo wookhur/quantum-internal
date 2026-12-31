@@ -294,7 +294,9 @@ export function useStudentStatusFlags() {
         .is('report_url', null)
         // 노쇼는 학생 사정이라 미팅 일지를 요구하지 않는다 (status 는 NOT NULL 이라 neq 로 안전)
         .neq('status', 'no_show')
-        .ilike('meeting_type', 'regular')  // Regular 미팅만 보고서 리마인드 대상 (Complain 등 제외)
+        // 유형으로 거르지 않는다 — 모든 미팅은 리포트를 올려야 한다. 종전에는
+        // Regular 만 봐서 1st~5th·Special·Complain 미팅은 리포트를 안 올려도
+        // 아무 표시가 없었다. 노쇼 제외와 최근 30일 조건은 그대로다.
         .lte('meeting_date', oneDayAgo)     // 미팅 후 24시간(다음날)부터 리마인드
         .gte('meeting_date', thirtyDaysAgo)
       if (error) return []

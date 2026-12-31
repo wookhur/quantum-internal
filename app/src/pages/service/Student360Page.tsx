@@ -119,7 +119,7 @@ import { useStudentStatusFlags } from '@/hooks/useServiceDashboard'
 
 const COMM_PLATFORMS = ['KakaoTalk', 'WhatsApp', 'WeChat', 'Email', 'Etc'] as const
 
-const MEETING_TYPES = ['Regular', 'Special', 'Complain'] as const
+const MEETING_TYPES = ['1st', '2nd', '3rd', '4th', '5th', 'Regular', 'Special', 'Complain'] as const
 
 const WEEK_PATTERNS = [
   { value: '1/3', label: '1/3주차' },
