@@ -2320,6 +2320,64 @@ export function FreelancerInvoicesPage(
   })), [displayItems, issueMonth])
 
   /**
+   * 지금 화면의 청구 목록을 그대로 엑셀로 내린다.
+   *
+   * 「양식 다운로드」는 빈 양식이라 내용이 없다. 발행 전에 금액을 확인하거나
+   * 다른 자료와 맞춰 보려면 지금 보이는 줄이 그대로 필요하다.
+   */
+  const downloadClaimList = useCallback(async () => {
+    const { default: ExcelJS } = await import('exceljs')
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet(`청구목록 ${issueMonth}`)
+    ws.columns = [
+      { header: '정산월', key: 'm', width: 10 },
+      { header: '대상자', key: 'who', width: 16 },
+      { header: '학생·항목', key: 'st', width: 22 },
+      { header: '내용', key: 'label', width: 34 },
+      { header: '원래 달', key: 'om', width: 10 },
+      { header: '금액', key: 'amt', width: 14 },
+      { header: '통화', key: 'cur', width: 7 },
+      { header: '상태', key: 'st2', width: 10 },
+      { header: '비고', key: 'memo', width: 40 },
+    ]
+    ws.getRow(1).font = { bold: true }
+    for (const d of displayItems) {
+      const row = ws.addRow({
+        m: issueMonth,
+        who: effectiveName,
+        st: d.who || '',
+        label: d.label,
+        om: d.originMonth || '',
+        amt: d.amount || 0,
+        cur: d.currency || 'KRW',
+        st2: d.received ? '지급완료' : '미지급',
+        memo: d.sourceDetail || '',
+      })
+      applyMoneyFmt(row.getCell('amt'), d.currency)
+    }
+    // 통화가 섞이면 합계를 한 줄로 못 적는다 — 통화별로 적는다
+    const byCur = new Map<string, number>()
+    for (const d of displayItems) {
+      if (d.received) continue
+      const c = d.currency || 'KRW'
+      byCur.set(c, (byCur.get(c) || 0) + (d.amount || 0))
+    }
+    ws.addRow({})
+    byCur.forEach((sum, cur) => {
+      const r = ws.addRow({ label: `미지급 합계 (${cur})`, amt: sum, cur })
+      r.font = { bold: true }
+      applyMoneyFmt(r.getCell('amt'), cur as InvoiceCurrency)
+    })
+    const out = await wb.xlsx.writeBuffer()
+    const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `청구목록_${issueMonth}_${effectiveName || '본인'}.xlsx`
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
+  }, [displayItems, issueMonth, effectiveName])
+
+  /**
    * 정산월 규칙으로 내려간 줄.
    *
    * 옛 인보이스에는 줄 단위 연결(covered_incentive_keys)이 없어, 정산월 전체를
@@ -2747,6 +2805,21 @@ export function FreelancerInvoicesPage(
           <Button className="gap-1.5" onClick={openIssueInvoice} disabled={issueItems.length === 0 || previewingOther}>
             <Plus className="size-4" />
             인보이스 발행{issueItems.length > 0 ? ` (${issueItems.length}건 한 장에)` : ''}
+          </Button>
+        )}
+        {/* 지금 목록 그대로 엑셀로. 「양식 다운로드」는 빈 양식이라 내용이 없다.
+            발행 전에 금액을 확인하거나 다른 자료와 맞춰 볼 때 쓴다.
+            대표·부대표·재무이사만 — 남의 지급 내역이 통째로 담기는 파일이다. */}
+        {canManageInvoiceSettings(user) && (
+          <Button
+            variant="outline"
+            className="gap-1.5"
+            onClick={downloadClaimList}
+            disabled={displayItems.length === 0}
+            title="지금 보이는 청구 목록을 그대로 엑셀로 내려받습니다"
+          >
+            <Download className="size-4" />
+            엑셀 다운로드{displayItems.length > 0 ? ` (${displayItems.length}건)` : ''}
           </Button>
         )}
         {previewingOther && (
