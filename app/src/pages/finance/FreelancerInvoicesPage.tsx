@@ -2320,62 +2320,67 @@ export function FreelancerInvoicesPage(
   })), [displayItems, issueMonth])
 
   /**
-   * 지금 화면의 청구 목록을 그대로 엑셀로 내린다.
+   * 지금 화면의 청구 목록을 **우리 인보이스 양식 그대로** 내린다.
    *
-   * 「양식 다운로드」는 빈 양식이라 내용이 없다. 발행 전에 금액을 확인하거나
-   * 다른 자료와 맞춰 보려면 지금 보이는 줄이 그대로 필요하다.
+   * 「양식 다운로드」는 빈 양식이라 내용이 없다. 표만 뽑아 주면 우리 양식이
+   * 아니라 쓸 수가 없으므로, 발행 창이 쓰는 그 양식 파일에 똑같이 채운다.
+   * 발행하지 않고 파일만 받는 것이라 인보이스로 저장되지는 않는다.
    */
   const downloadClaimList = useCallback(async () => {
-    const { default: ExcelJS } = await import('exceljs')
-    const wb = new ExcelJS.Workbook()
-    const ws = wb.addWorksheet(`청구목록 ${issueMonth}`)
-    ws.columns = [
-      { header: '정산월', key: 'm', width: 10 },
-      { header: '대상자', key: 'who', width: 16 },
-      { header: '학생·항목', key: 'st', width: 22 },
-      { header: '내용', key: 'label', width: 34 },
-      { header: '원래 달', key: 'om', width: 10 },
-      { header: '금액', key: 'amt', width: 14 },
-      { header: '통화', key: 'cur', width: 7 },
-      { header: '상태', key: 'st2', width: 10 },
-      { header: '비고', key: 'memo', width: 40 },
-    ]
-    ws.getRow(1).font = { bold: true }
-    for (const d of displayItems) {
-      const row = ws.addRow({
-        m: issueMonth,
-        who: effectiveName,
-        st: d.who || '',
-        label: d.label,
-        om: d.originMonth || '',
-        amt: d.amount || 0,
-        cur: d.currency || 'KRW',
-        st2: d.received ? '지급완료' : '미지급',
-        memo: d.sourceDetail || '',
-      })
-      applyMoneyFmt(row.getCell('amt'), d.currency)
+    const unpaid = issueItems   // 미지급 줄 — 발행 창에 담기는 것과 같은 목록
+    if (unpaid.length === 0) return
+    // 통화가 섞이면 한 장에 못 담는다 — 발행 창과 같은 규칙이다
+    const odd = unpaid.filter(r => r.currency && r.currency !== myFeeCurrency)
+    if (odd.length > 0) {
+      alert(
+        `통화가 섞여 있어 한 장으로 못 만듭니다.\n\n`
+        + `이 인보이스는 ${myFeeCurrency === 'USD' ? '달러(USD)' : '원(KRW)'} 기준인데, `
+        + `아래 줄은 다릅니다.\n\n`
+        + odd.slice(0, 5).map(r => `· ${r.label}`).join('\n')
+        + (odd.length > 5 ? `\n… 외 ${odd.length - 5}건` : ''),
+      )
+      return
     }
-    // 통화가 섞이면 합계를 한 줄로 못 적는다 — 통화별로 적는다
-    const byCur = new Map<string, number>()
-    for (const d of displayItems) {
-      if (d.received) continue
-      const c = d.currency || 'KRW'
-      byCur.set(c, (byCur.get(c) || 0) + (d.amount || 0))
+    // 사업자번호·전화·계좌는 사람이 적는 칸이라 목록에 없다. 같은 사람의
+    // 지난 인보이스에서 가져온다 — 없으면 빈칸으로 두고 받는 사람이 채운다.
+    const prev = allInvoices
+      .filter(v => (v.freelancerName === effectiveName || v.clientName === payeeName))
+      .sort((a, b) => (b.invoiceDate || '').localeCompare(a.invoiceDate || ''))[0]
+    const items = unpaid.map(r => ({
+      itemName: r.carried ? `(${monthNum(r.originMonth)}월분) ${r.label}` : r.label,
+      quantity: 1,
+      unitPrice: r.amount,
+      supplyAmount: r.amount,
+      remark: [
+        r.sourceDetail || '',
+        r.carried ? `${monthNum(r.originMonth)}월 발생 · ${monthsBetween(r.originMonth, issueMonth)}개월 이월(소급)` : '',
+      ].filter(Boolean).join(' · ') || null,
+    }))
+    const draft = {
+      ...(prev || {}),
+      id: '',
+      invoiceDate: new Date().toISOString().slice(0, 10),
+      invoiceMonth: issueMonth,
+      freelancerName: effectiveName,
+      clientName: payeeDiffers ? payeeName : (prev?.clientName || effectiveName),
+      freelancerEmail: user?.email || '',
+      clientEmail: prev?.clientEmail || user?.email || '',
+      residentNumber: prev?.residentNumber || '',
+      phone: prev?.phone || '',
+      bankAccount: prev?.bankAccount || '',
+      currency: myFeeCurrency,
+      accountRegion: partnerAccountRegion,
+      totalAmount: items.reduce((sum, it) => sum + (it.supplyAmount || 0), 0),
+    } as unknown as FreelancerInvoice
+    try {
+      if (partnerAccountRegion === 'overseas') await downloadOverseasInvoiceExcel(draft, items)
+      else if (isBusinessBoard) await downloadPartnerBusinessExcel(draft, items)
+      else await downloadFreelancerFormExcel(draft, items, 'individual')
+    } catch (e) {
+      alert(e instanceof Error ? e.message : '다운로드에 실패했습니다.')
     }
-    ws.addRow({})
-    byCur.forEach((sum, cur) => {
-      const r = ws.addRow({ label: `미지급 합계 (${cur})`, amt: sum, cur })
-      r.font = { bold: true }
-      applyMoneyFmt(r.getCell('amt'), cur as InvoiceCurrency)
-    })
-    const out = await wb.xlsx.writeBuffer()
-    const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `청구목록_${issueMonth}_${effectiveName || '본인'}.xlsx`
-    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
-  }, [displayItems, issueMonth, effectiveName])
+  }, [issueItems, issueMonth, effectiveName, myFeeCurrency, allInvoices,
+      payeeName, payeeDiffers, partnerAccountRegion, isBusinessBoard, user])
 
   /**
    * 정산월 규칙으로 내려간 줄.
@@ -2815,11 +2820,13 @@ export function FreelancerInvoicesPage(
             variant="outline"
             className="gap-1.5"
             onClick={downloadClaimList}
-            disabled={displayItems.length === 0}
-            title="지금 보이는 청구 목록을 그대로 엑셀로 내려받습니다"
+            // 미리보기 중에도 받을 수 있다 — 재무가 각 사람 몫을 뽑아 보는 자리다.
+            // 발행과 달리 저장되는 게 없어서 남의 이름으로 발행될 일은 없다.
+            disabled={issueItems.length === 0}
+            title="지금 보이는 청구 목록을 우리 인보이스 양식으로 내려받습니다 (발행 아님)"
           >
             <Download className="size-4" />
-            엑셀 다운로드{displayItems.length > 0 ? ` (${displayItems.length}건)` : ''}
+            엑셀 다운로드{issueItems.length > 0 ? ` (${issueItems.length}건)` : ''}
           </Button>
         )}
         {previewingOther && (
